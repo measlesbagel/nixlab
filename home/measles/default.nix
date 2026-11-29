@@ -33,7 +33,6 @@
     google-chrome
     discord
     vlc
-    nautilus
     pavucontrol
     btrfs-assistant
     nwg-look

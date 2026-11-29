@@ -259,6 +259,26 @@
         "type": "github"
       }
     },
+    "luciole": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795985740,
+        "narHash": "sha256-HK6+glRivTYln73EBP4KnFjl+cAnZbiTRFuXbI2cBKM=",
+        "owner": "noctalia-dev",
+        "repo": "luciole",
+        "rev": "cd3f9cb052ef557dac1079c60404b80b75c585c6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "noctalia-dev",
+        "repo": "luciole",
+        "type": "github"
+      }
+    },
     "nix-github-actions": {
       "inputs": {
         "nixpkgs": [
@@ -512,6 +532,7 @@
           "hjem"
         ],
         "hjem-rum": "hjem-rum",
+        "luciole": "luciole",
         "nix-rtl8159": "nix-rtl8159",
         "nixos-dgx-spark": "nixos-dgx-spark",
         "nixos-images": "nixos-images",

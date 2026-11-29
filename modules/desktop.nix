@@ -3,6 +3,7 @@
 # Noctalia and the user's tools rewrite them.
 {
   config,
+  inputs,
   lib,
   pkgs,
   ...
@@ -10,6 +11,7 @@
 let
   user = "measles";
   inherit (config.fonts.fontconfig) defaultFonts;
+  luciole = inputs.luciole.packages.${pkgs.stdenv.hostPlatform.system}.default;
 in
 {
   programs.umbriel.enable = true;
@@ -34,7 +36,12 @@ in
     powerOnBoot = true;
   };
 
-  # What Noctalia's panels and Nautilus talk to.
+  # Umbriel's portal config already prefers Luciole for Open/Save dialogs.
+  # extraPortals also installs it, with its D-Bus services (FileManager1 too).
+  xdg.portal.extraPortals = [ luciole ];
+  xdg.mime.defaultApplications."inode/directory" = "dev.noctalia.luciole.desktop";
+
+  # What Noctalia's panels and Luciole talk to.
   services.upower.enable = true;
   services.power-profiles-daemon.enable = true;
   services.udisks2.enable = true;
@@ -91,6 +98,7 @@ in
     let
       fcMatch = lib.getExe' pkgs.fontconfig "fc-match";
       pactl = lib.getExe' pkgs.pulseaudio "pactl";
+      gio = lib.getExe' pkgs.glib "gio";
     in
     # Umbriel and Noctalia are not started: SceneFX needs a DRM render node,
     # which the VM lacks.
@@ -119,6 +127,17 @@ in
 
           machine.wait_until_succeeds(as_user("${pactl} info") + " | grep -q 'Server Name: PulseAudio (on PipeWire'", timeout=timedelta(minutes=1))
           machine.wait_until_succeeds(as_user("systemctl --user is-active pipewire.service wireplumber.service"), timeout=timedelta(minutes=1))
+
+      with subtest("Luciole opens folders, Show in folder and, under Umbriel, Open/Save dialogs"):
+          machine.succeed("luciole --version")
+          handler = machine.succeed("runuser -l ${user} -c '${gio} mime inode/directory'")
+          assert "dev.noctalia.luciole.desktop" in handler.splitlines()[0], handler
+          activatable = machine.succeed(as_user("busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ListActivatableNames"))
+          for name in ["org.freedesktop.FileManager1", "org.freedesktop.impl.portal.desktop.luciole"]:
+              assert f'"{name}"' in activatable, activatable
+          # The portal runs until timeout stops it, logging its backend choice first.
+          _, log = machine.execute(as_user("systemd-run --user --pipe --wait --quiet --setenv=XDG_CURRENT_DESKTOP=umbriel timeout 10 ${pkgs.xdg-desktop-portal}/libexec/xdg-desktop-portal --verbose --replace") + " 2>&1")
+          assert "Using luciole.portal for org.freedesktop.impl.portal.FileChooser" in log, log
 
       with subtest("Umbriel's portal preference is on xdg-desktop-portal's data path"):
           machine.succeed("grep -qx 'default=umbriel;gtk' /run/current-system/sw/share/xdg-desktop-portal/umbriel-portals.conf")

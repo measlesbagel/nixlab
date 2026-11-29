@@ -30,6 +30,10 @@
     nixos-images.inputs.nixos-unstable.follows = "nixpkgs";
     nixos-images.inputs.nixos-stable.follows = "nixpkgs";
 
+    # Until nixpkgs packages it (NixOS/nixpkgs#589626).
+    luciole.url = "github:noctalia-dev/luciole";
+    luciole.inputs.nixpkgs.follows = "nixpkgs";
+
     # Keeps its own nixpkgs: the Sparks take their kernel and NVIDIA driver
     # from it (modules/spark.nix), as upstream's full builds cache them.
     nixos-dgx-spark.url = "github:graham33/nixos-dgx-spark";
