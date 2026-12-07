@@ -38,7 +38,7 @@ Hosts answer as `<name>` and `<name>.lab.measlesbagel.dev`: through
 Out-of-band IP-KVMs (`homelab.nodes.<name>.kvm` in `modules/topology.nix`)
 answer at `https://<name>.kvm.measlesbagel.dev` through Caddy on seladonia
 (`services/kvm.nix`) with a wildcard ACME certificate, restricted to WireGuard
-peers and chilense and never published to public Cloudflare DNS. Direct LAN
+peers and the LAN and never published to public Cloudflare DNS. Direct LAN
 addresses also answer as `<name>-kvm` and `<name>-kvm.lab.measlesbagel.dev`
 for break-glass access when seladonia is down.
 
