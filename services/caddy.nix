@@ -5,9 +5,19 @@ let
   inherit (config.homelab) domain;
 in
 {
-  # Every vhost serves the wildcard unless it names another certificate.
+  # Every vhost serves the wildcard unless it names another certificate, and is
+  # published to Cloudflare DNS (services/ddns.nix) unless marked private.
   options.services.caddy.virtualHosts = lib.mkOption {
-    type = lib.types.attrsOf (lib.types.submodule { config.useACMEHost = lib.mkDefault domain; });
+    type = lib.types.attrsOf (
+      lib.types.submodule {
+        options.public = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Whether services/ddns.nix publishes a public DNS record for this vhost.";
+        };
+        config.useACMEHost = lib.mkDefault domain;
+      }
+    );
   };
 
   config = {
