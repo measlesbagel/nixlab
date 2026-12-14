@@ -182,7 +182,7 @@ jobs:
       # Starts before the build so Nix's post-build hook sees every build; the
       # push is the action's post step. Fork and Dependabot PRs have an empty
       # token, which leaves it nothing to push and does not fail it.
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ${{ steps.cachix.outputs.name }}
           cachixBin: ${{ steps.cachix.outputs.bin }}
