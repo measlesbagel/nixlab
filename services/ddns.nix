@@ -4,7 +4,9 @@
   services.cloudflare-dyndns = {
     enable = true;
     apiTokenFile = "/var/lib/opnix/secrets/cloudflareDnsToken";
-    domains = lib.attrNames config.services.caddy.virtualHosts;
+    domains = lib.attrNames (
+      lib.filterAttrs (_: vhost: vhost.public) config.services.caddy.virtualHosts
+    );
   };
 
   # Shared with caddy.nix: Zone:Zone:Read and Zone:DNS:Edit on this one zone.

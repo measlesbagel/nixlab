@@ -32,6 +32,11 @@ in
       default = "lab.${config.homelab.domain}";
       description = "Hosts answer as <name> and <name>.<this>, on the hosts and over WireGuard.";
     };
+    kvm.domain = mkOption {
+      type = types.str;
+      default = "kvm.${config.homelab.domain}";
+      description = "Out-of-band IP-KVMs answer as <name>.<this> through seladonia's reverse proxy.";
+    };
     breakGlassKey = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -110,6 +115,17 @@ in
               type = types.str;
               default = "nixos";
             };
+            kvm = mkOption {
+              type = types.nullOr (
+                types.submodule {
+                  options = {
+                    ip = mkOption { type = types.str; };
+                  };
+                }
+              );
+              default = null;
+              description = "Out-of-band ESP-KVM blade attached to this host.";
+            };
           };
         }
       );
@@ -121,6 +137,7 @@ in
     seladonia = {
       genus = "typhochlaena";
       ip = "192.168.4.39";
+      kvm.ip = "192.168.4.93";
       bootstrapTarget = "root@192.168.4.39"; # Proxmox
       roles = [
         "edge"
@@ -130,6 +147,7 @@ in
     albipes = {
       genus = "hapalotremus";
       ip = "192.168.4.41";
+      kvm.ip = "192.168.4.94";
       bootstrapTarget = "root@192.168.4.41"; # UGOS, root SSH enabled for provisioning
       roles = [
         "storage"
@@ -140,12 +158,14 @@ in
     chilense = {
       genus = "homoeomma";
       ip = "192.168.4.21";
+      kvm.ip = "192.168.4.90";
       roles = [ "desktop" ];
     };
 
     leetzi = {
       genus = "cyriocosmus";
       ip = "192.168.4.51";
+      kvm.ip = "192.168.4.91";
       # DGX OS; root takes keys only, added via sparkrun's sudo.
       bootstrapTarget = "root@192.168.4.51";
       roles = [
@@ -156,6 +176,7 @@ in
     elegans = {
       genus = "cyriocosmus";
       ip = "192.168.4.50";
+      kvm.ip = "192.168.4.92";
       # DGX OS; root takes keys only, added via sparkrun's sudo.
       bootstrapTarget = "root@192.168.4.50";
       roles = [
