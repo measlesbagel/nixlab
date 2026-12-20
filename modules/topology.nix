@@ -142,6 +142,15 @@ in
       ip = "192.168.4.21";
       roles = [ "desktop" ];
     };
+    vangoghi = {
+      genus = "hapalopus";
+      ip = "192.168.4.31";
+      bootstrapTarget = "root@192.168.4.31"; # NixOS live USB over Wi-Fi
+      roles = [
+        "desktop"
+        "console"
+      ];
+    };
 
     leetzi = {
       genus = "cyriocosmus";

@@ -96,7 +96,10 @@ let
     }
     {
       source = "hapalotremus";
-      dst = [ "cyriocosmus" ];
+      dst = [
+        "cyriocosmus"
+        "hapalopus"
+      ];
       deny = everyone;
     }
     {
@@ -114,6 +117,11 @@ let
     }
     {
       source = "cyriocosmus";
+      dst = hosts;
+      deny = everyone;
+    }
+    {
+      source = "hapalopus";
       dst = hosts;
       deny = everyone;
     }
