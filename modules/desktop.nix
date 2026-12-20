@@ -12,8 +12,25 @@ let
 in
 {
   programs.umbriel.enable = true;
-  # Umbriel's autostart runs Noctalia; no separate systemd unit.
-  programs.noctalia.enable = true;
+  programs.noctalia = {
+    enable = true;
+    systemd.enable = true;
+  };
+
+  # noctalia-greeter scans /run/current-system/sw/share/wayland-sessions rather
+  # than services.displayManager.sessionData.desktops.
+  environment.pathsToLink = [ "/share/wayland-sessions" ];
+
+  # System fallback (~/.config/umbriel/config.toml still takes precedence):
+  # wire Umbriel's default terminal and file-manager binds to our installed apps.
+  environment.etc."xdg/umbriel/config.toml".source = pkgs.runCommand "umbriel-config.toml" { } ''
+        substitute ${pkgs.umbriel}/share/umbriel/config.toml $out \
+          --replace-fail \
+            '"Mod+Return" = { action = "spawn kitty", repeat = false }' \
+            '"Mod+Return" = { action = "spawn ghostty", repeat = false }
+    "Mod+E" = { action = "spawn luciole", repeat = false }'
+        ${lib.getExe pkgs.umbriel} config validate -c $out
+  '';
 
   services.displayManager.noctalia-greeter.enable = true;
   services.gnome.gnome-keyring.enable = true;
@@ -69,9 +86,11 @@ in
       gio = lib.getExe' pkgs.glib "gio";
     in
     ''
-      with subtest("greetd shows the Noctalia greeter"):
+      with subtest("greetd shows the Noctalia greeter and discovers the Umbriel session"):
           machine.wait_for_unit("greetd.service")
           machine.wait_until_succeeds("journalctl -b -t noctalia-greeter -o cat | grep -q 'presented first frame'", timeout=timedelta(minutes=1))
+          sessions = machine.succeed("noctalia-greeter sessions").splitlines()
+          assert "Umbriel" in sessions, sessions
 
       with subtest("fontconfig resolves the desktop's font families to installed fonts"):
           for pattern, family in {
@@ -92,6 +111,12 @@ in
 
           machine.wait_until_succeeds(as_user("${pactl} info") + " | grep -q 'Server Name: PulseAudio (on PipeWire'", timeout=timedelta(minutes=1))
           machine.wait_until_succeeds(as_user("systemctl --user is-active pipewire.service wireplumber.service"), timeout=timedelta(minutes=1))
+
+      with subtest("Umbriel fallback config validates and Noctalia starts with graphical-session.target"):
+          validation = machine.succeed("runuser -l ${user} -c 'umbriel config validate'")
+          assert "/etc/xdg/umbriel/config.toml" in validation, validation
+          deps = machine.succeed(as_user("systemctl --user list-dependencies --plain graphical-session.target"))
+          assert "noctalia.service" in deps, deps
 
       with subtest("Luciole opens folders and handles Umbriel's FileChooser portal"):
           machine.succeed("luciole --version")
