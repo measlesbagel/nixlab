@@ -13,14 +13,25 @@
         "flakes"
       ];
       auto-optimise-store = true;
+      # albipes has a 128 GB OS disk and the Sparks share / with models and
+      # remote kernel builds; trigger GC mid-build before running out of space.
+      min-free = 10 * 1024 * 1024 * 1024;
+      max-free = 20 * 1024 * 1024 * 1024;
       trusted-users = [ "deploy" ];
     };
     gc = {
       automatic = true;
       dates = "weekly";
-      options = "--delete-older-than 30d";
+      # Matches the two-week snapshot and restic retention.
+      options = "--delete-older-than 14d";
     };
   };
+
+  # Catch-up runs from persistent=true can land near the nightly reboot window.
+  homelab.reboot.blockers = [ "nix-gc.service" ];
+
+  # Every host has a 1 GiB ESP; comin caps its own profile, this caps manual deploys.
+  boot.loader.systemd-boot.configurationLimit = 10;
 
   time.timeZone = "America/New_York";
   i18n.defaultLocale = "en_US.UTF-8";
