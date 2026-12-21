@@ -31,7 +31,7 @@ address, e.g. `homelab.ssh.logins.btrbk = [ "hapalotremus" ]`; sshd and
 nftables get the addresses from topology. Each port 22 rule carries the
 names as its comment.
 
-Hosts answer as `<name>` and `<name>.lab.measlesbagel.dev`: through
+Hosts answer as `<name>` and `<name>.lan.measlesbagel.dev`: through
 `/etc/hosts` on the lab hosts, and through a resolver on seladonia
 (`services/dns.nix`) for WireGuard peers.
 
@@ -39,7 +39,7 @@ Out-of-band IP-KVMs (`homelab.nodes.<name>.kvm` in `modules/topology.nix`)
 answer at `https://<name>.kvm.measlesbagel.dev` through Caddy on seladonia
 (`services/kvm.nix`) with a wildcard ACME certificate, restricted to WireGuard
 peers and the LAN and never published to public Cloudflare DNS. Direct LAN
-addresses also answer as `<name>-kvm` and `<name>-kvm.lab.measlesbagel.dev`
+addresses also answer as `<name>-kvm` and `<name>-kvm.lan.measlesbagel.dev`
 for break-glass access when seladonia is down.
 
 ## One-time setup
@@ -90,7 +90,7 @@ Do these in order; each step is safe to merge on its own.
    [Interface]
    PrivateKey = <made on the device>
    Address = 10.100.0.2/32
-   DNS = 10.100.0.1, lab.measlesbagel.dev
+   DNS = 10.100.0.1, lan.measlesbagel.dev
 
    [Peer]
    PublicKey = <homelab.wireguard.publicKey>

@@ -1,5 +1,5 @@
 # Boot-test check of dns.nix (modules/vm-test.nix): verifies trusted zones
-# (WireGuard, Home, Lab) resolve internal .lab and public vhost names directly,
+# (WireGuard, Home, Lab) resolve internal .lan and public vhost names directly,
 # untrusted zones (Guest, IoT) get NXDOMAIN for internal names, and external IPs
 # are refused.
 {
@@ -51,7 +51,7 @@ in
         machine.succeed("[ -e /var/run/netns/peer ] || ${lib.getExe testPeer} ${peerIp}")
         machine.wait_until_succeeds(${builtins.toJSON lookups}, timeout=timedelta(minutes=1))
 
-        # Home clients resolve internal .lab, reserved device, and private vhost names.
+        # Home clients resolve internal .lan, reserved device, and private vhost names.
         machine.succeed(
             "ip addr add ${homeClientIp}/32 dev lo",
             '[ "$(${dig} +short -b ${homeClientIp} @${networks.home.gateway} seladonia.${lan.domain})" = "${nodes.seladonia.ip}" ]',
@@ -60,7 +60,7 @@ in
             "ip addr del ${homeClientIp}/32 dev lo",
         )
 
-        # Guest and IoT get NXDOMAIN for internal .lab, .kvm, and private vhost records.
+        # Guest and IoT get NXDOMAIN for internal .lan, .kvm, and private vhost records.
         for ip, gw in [("${guestClientIp}", "${networks.guest.gateway}"), ("${iotClientIp}", "${networks.iot.gateway}")]:
             machine.succeed(
                 f"ip addr add {ip}/32 dev lo",

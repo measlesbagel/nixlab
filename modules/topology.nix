@@ -36,7 +36,7 @@ in
             trusted = mkOption {
               type = types.bool;
               default = false;
-              description = "Receives internal .lab/.kvm DNS and can reach router services.";
+              description = "Receives internal .lan/.kvm DNS and can reach router services.";
             };
             internet = mkOption {
               type = types.bool;
@@ -76,7 +76,7 @@ in
     };
     lan.domain = mkOption {
       type = types.str;
-      default = "lab.${config.homelab.domain}";
+      default = "lan.${config.homelab.domain}";
       description = "Hosts answer as <name> and <name>.<this>, on the hosts, LAN, and over WireGuard.";
     };
     kvm.domain = mkOption {
@@ -221,6 +221,10 @@ in
             ip = "10.10.0.22";
             mac = "84:17:15:15:62:8d";
           };
+          odin3 = {
+            ip = "10.10.0.30";
+            mac = "9c:04:b6:07:d3:c3";
+          };
         };
       };
       lab = {
@@ -309,7 +313,7 @@ in
         ip = "10.20.0.20";
         mac = "6c:1f:f7:3f:ba:59";
         kvm.ip = "10.20.0.120";
-        bootstrapTarget = "root@albipes.lab.measlesbagel.dev"; # UGOS, root SSH enabled for provisioning
+        bootstrapTarget = "root@albipes.lan.measlesbagel.dev"; # UGOS, root SSH enabled for provisioning
         roles = [
           "storage"
           "backup"
@@ -322,7 +326,7 @@ in
         ip = "10.10.0.11";
         mac = "f8:a2:d6:5c:3b:cb";
         sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPV+7EaJU4vFSGPnEjRZvv945ixEeYhFmu6RmzIlfTYJ";
-        bootstrapTarget = "root@vangoghi.lab.measlesbagel.dev";
+        bootstrapTarget = "root@vangoghi.lan.measlesbagel.dev";
         roles = [
           "desktop"
           "console"
@@ -335,7 +339,7 @@ in
         mac = "30:c5:99:bc:e7:99";
         kvm.ip = "10.20.0.150";
         # DGX OS; root takes keys only, added via sparkrun's sudo.
-        bootstrapTarget = "root@elegans.lab.measlesbagel.dev";
+        bootstrapTarget = "root@elegans.lan.measlesbagel.dev";
         roles = [
           "gpu"
           "inference"
@@ -347,7 +351,7 @@ in
         mac = "30:c5:99:bc:ee:e9";
         kvm.ip = "10.20.0.151";
         # DGX OS; root takes keys only, added via sparkrun's sudo.
-        bootstrapTarget = "root@leetzi.lab.measlesbagel.dev";
+        bootstrapTarget = "root@leetzi.lan.measlesbagel.dev";
         roles = [
           "gpu"
           "inference"
