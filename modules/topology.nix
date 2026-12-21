@@ -196,6 +196,7 @@ in
 
   config.homelab = {
     breakGlassKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMmndbVwzFxA4x1OmneXuIxGUikyyL9Mj/cGu3MPR7IL";
+    wireguard.publicKey = "l9ayZibZ1YiaOFxbjWZ27/OH0UAHtVgq3xG8tSEuEyU=";
 
     networks = {
       home = {
@@ -207,6 +208,20 @@ in
         poolEnd = "10.10.0.250";
         trusted = true;
         ipv6SubnetId = "0x10";
+        reservations = {
+          shield = {
+            ip = "10.10.0.20";
+            mac = "48:b0:2d:75:86:1c";
+          };
+          tv = {
+            ip = "10.10.0.21";
+            mac = "f8:01:b4:be:26:21";
+          };
+          kef = {
+            ip = "10.10.0.22";
+            mac = "84:17:15:15:62:8d";
+          };
+        };
       };
       lab = {
         vlan = 20;
@@ -255,7 +270,7 @@ in
         trusted = true;
         reservations.ap = {
           ip = "10.50.0.2";
-          mac = "d4:0d:ab:33:ac:73";
+          mac = "d4:0d:ab:33:ac:72";
         };
       };
       dmz = {
@@ -329,6 +344,7 @@ in
       leetzi = {
         genus = "cyriocosmus";
         ip = "10.20.0.51";
+        mac = "30:c5:99:bc:ee:e9";
         kvm.ip = "10.20.0.151";
         # DGX OS; root takes keys only, added via sparkrun's sudo.
         bootstrapTarget = "root@leetzi.lab.measlesbagel.dev";
