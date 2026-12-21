@@ -16,8 +16,16 @@ let
     ];
     text = ''
       if [ "''${COMIN_STATUS:-}" != "done" ]; then
-        echo "deploy of ''${COMIN_GIT_SHA:-?} ended ''${COMIN_STATUS:-?}: ''${COMIN_ERROR_MSG:-}"
-        exit 0
+        pending=$(cat /run/deploy-watchdog/pending 2> /dev/null || true)
+        current=$(readlink -f /run/current-system)
+        # switch-to-configuration exits 4 when an optional unit (e.g. an NFS
+        # mount while albipes is down) fails even though the new generation is
+        # live. Confirm it anyway if every health check and GitHub pass.
+        if [ -z "$pending" ] || [ "$pending" != "$current" ]; then
+          echo "deploy of ''${COMIN_GIT_SHA:-?} ended ''${COMIN_STATUS:-?}: ''${COMIN_ERROR_MSG:-}"
+          exit 0
+        fi
+        echo "deploy of ''${COMIN_GIT_SHA:-?} ended ''${COMIN_STATUS:-?} after switching; checking health"
       fi
 
       # Retried for 5 minutes so a slow network restart is not a rollback.

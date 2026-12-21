@@ -19,6 +19,7 @@ in
     options = [
       "ro"
       "x-systemd.automount"
+      "x-systemd.mount-timeout=10s"
       "noauto"
       "nofail"
       "nconnect=8"

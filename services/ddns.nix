@@ -14,4 +14,14 @@
     reference = "op://homelab/cloudflare-dns-token/token";
     services = [ "cloudflare-dyndns" ];
   };
+
+  # Triggered every 5m by cloudflare-dyndns.timer; keep off multi-user.target
+  # so switches do not race Unbound restarts.
+  systemd.services.cloudflare-dyndns = {
+    after = [
+      "network-online.target"
+      "unbound.service"
+    ];
+    wantedBy = lib.mkForce [ ];
+  };
 }
