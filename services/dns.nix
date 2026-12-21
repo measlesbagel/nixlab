@@ -1,5 +1,5 @@
 # Local DNS resolver on seladonia: serves WireGuard peers and every routed LAN
-# zone, with a split-horizon view hiding internal .lab, .kvm, and private
+# zone, with a split-horizon view hiding internal .lan, .kvm, and private
 # reverse-proxy records from untrusted zones (IoT, Guest, DMZ).
 { config, lib, ... }:
 let
