@@ -53,6 +53,7 @@ in
     with subtest("caddy gates KVM vhosts to WireGuard, Home, and Lab"):
         machine.wait_for_unit("caddy.service")
         machine.wait_for_open_port(443)
+        machine.succeed("grep -q 'header_up Host {http.request.host}' /etc/caddy/caddy_config")
 
         # WireGuard, Lab, and Home clients reach reverse_proxy and get 502 (no real KVM in the VM).
         machine.succeed(
