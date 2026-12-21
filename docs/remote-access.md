@@ -73,8 +73,9 @@ Do these in order; each step is safe to merge on its own.
    save the provider and make it the default.
 4. **WireGuard.** After seladonia's first deploy with it, read its key with
    `sudo wg show wg0 public-key` and commit it as
-   `homelab.wireguard.publicKey`. On the router, forward UDP 51820 to
-   192.168.4.39. For each device, generate a key on the device and add it:
+   `homelab.wireguard.publicKey`. seladonia terminates WAN directly, so UDP
+   51820 needs no external port forward. For each device, generate a key on the
+   device and add it:
 
    ```nix
    homelab.wireguard.peers.phone = {
@@ -94,7 +95,7 @@ Do these in order; each step is safe to merge on its own.
    [Peer]
    PublicKey = <homelab.wireguard.publicKey>
    Endpoint = vpn.measlesbagel.dev:51820
-   AllowedIPs = 10.100.0.0/24, 192.168.4.0/24
+   AllowedIPs = 10.100.0.0/24, 10.10.0.0/24, 10.20.0.0/24, 10.30.0.0/23, 10.50.0.0/24
    ```
 
    Lab hosts route `10.100.0.0/24` back through seladonia themselves

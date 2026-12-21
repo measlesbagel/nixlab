@@ -1,7 +1,7 @@
 { config, lib, ... }:
 let
   inherit (lib) mkOption types;
-  inherit (config.homelab) nodes;
+  inherit (config.homelab) nodes networks;
 in
 {
   options.homelab = {
@@ -23,14 +23,61 @@ in
       type = types.str;
       default = "measlesbagel.dev";
     };
+    networks = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            vlan = mkOption { type = types.int; };
+            interface = mkOption { type = types.str; };
+            subnet = mkOption { type = types.str; };
+            gateway = mkOption { type = types.str; };
+            poolStart = mkOption { type = types.str; };
+            poolEnd = mkOption { type = types.str; };
+            trusted = mkOption {
+              type = types.bool;
+              default = false;
+              description = "Receives internal .lab/.kvm DNS and can reach router services.";
+            };
+            internet = mkOption {
+              type = types.bool;
+              default = true;
+              description = "Allowed to forward outbound traffic to WAN.";
+            };
+            ipv6SubnetId = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "DHCPv6-PD subnet ID on seladonia (null disables IPv6-PD on this zone).";
+            };
+            reservations = mkOption {
+              type = types.attrsOf (
+                types.submodule {
+                  options = {
+                    ip = mkOption { type = types.str; };
+                    mac = mkOption {
+                      type = types.nullOr types.str;
+                      default = null;
+                    };
+                  };
+                }
+              );
+              default = { };
+              description = "Static DHCP reservations beyond homelab.nodes (e.g. APs, switches, media gear).";
+            };
+          };
+        }
+      );
+      default = { };
+      description = "Routed L3 zones owned by seladonia (services/router.nix).";
+    };
     lan.subnet = mkOption {
       type = types.str;
-      default = "192.168.4.0/24";
+      default = networks.lab.subnet;
+      description = "Primary homelab subnet (where chilense and lab hosts live).";
     };
     lan.domain = mkOption {
       type = types.str;
       default = "lab.${config.homelab.domain}";
-      description = "Hosts answer as <name> and <name>.<this>, on the hosts and over WireGuard.";
+      description = "Hosts answer as <name> and <name>.<this>, on the hosts, LAN, and over WireGuard.";
     };
     kvm.domain = mkOption {
       type = types.str;
@@ -49,7 +96,7 @@ in
       endpoint = mkOption {
         type = types.str;
         default = "seladonia";
-        description = "The one host that terminates WireGuard; the router forwards its port here.";
+        description = "The edge router that terminates WireGuard.";
       };
       subnet = mkOption {
         type = types.str;
@@ -86,7 +133,17 @@ in
       type = types.attrsOf (
         types.submodule {
           options = {
+            network = mkOption {
+              type = types.str;
+              default = "lab";
+              description = "Zone key in homelab.networks where this host lives.";
+            };
             ip = mkOption { type = types.str; };
+            mac = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Permanent MAC for Kea static DHCP reservation on seladonia.";
+            };
             genus = mkOption {
               type = types.str;
               description = "The role, named for the host's tarantula genus (docs/taxonomy.md); also a host group.";
@@ -120,11 +177,15 @@ in
                 types.submodule {
                   options = {
                     ip = mkOption { type = types.str; };
+                    mac = mkOption {
+                      type = types.nullOr types.str;
+                      default = null;
+                    };
                   };
                 }
               );
               default = null;
-              description = "Out-of-band ESP-KVM blade attached to this host.";
+              description = "Out-of-band ESP-KVM blade attached to this host (100/1000 Mbps on the lab PoE switch).";
             };
           };
         }
@@ -133,66 +194,149 @@ in
     };
   };
 
-  config.homelab.nodes = {
-    seladonia = {
-      genus = "typhochlaena";
-      ip = "192.168.4.39";
-      kvm.ip = "192.168.4.93";
-      bootstrapTarget = "root@192.168.4.39"; # Proxmox
-      roles = [
-        "edge"
-        "services"
-      ];
-    };
-    albipes = {
-      genus = "hapalotremus";
-      ip = "192.168.4.41";
-      kvm.ip = "192.168.4.94";
-      bootstrapTarget = "root@192.168.4.41"; # UGOS, root SSH enabled for provisioning
-      roles = [
-        "storage"
-        "backup"
-        "ups-server"
-      ];
-    };
-    chilense = {
-      genus = "homoeomma";
-      ip = "192.168.4.21";
-      kvm.ip = "192.168.4.90";
-      roles = [ "desktop" ];
-    };
-    vangoghi = {
-      genus = "hapalopus";
-      ip = "192.168.4.31";
-      sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPV+7EaJU4vFSGPnEjRZvv945ixEeYhFmu6RmzIlfTYJ";
-      bootstrapTarget = "root@192.168.4.31"; # NixOS live USB over Wi-Fi
-      roles = [
-        "desktop"
-        "console"
-      ];
+  config.homelab = {
+    breakGlassKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMmndbVwzFxA4x1OmneXuIxGUikyyL9Mj/cGu3MPR7IL";
+
+    networks = {
+      home = {
+        vlan = 10;
+        interface = "br-ap.10";
+        subnet = "10.10.0.0/24";
+        gateway = "10.10.0.1";
+        poolStart = "10.10.0.100";
+        poolEnd = "10.10.0.250";
+        trusted = true;
+        ipv6SubnetId = "0x10";
+      };
+      lab = {
+        vlan = 20;
+        interface = "br-lab";
+        subnet = "10.20.0.0/24";
+        gateway = "10.20.0.1";
+        poolStart = "10.20.0.100";
+        poolEnd = "10.20.0.200";
+        trusted = true;
+        ipv6SubnetId = "0x20";
+      };
+      iot = {
+        vlan = 30;
+        interface = "br-ap.30";
+        subnet = "10.30.0.0/24";
+        gateway = "10.30.0.1";
+        poolStart = "10.30.0.100";
+        poolEnd = "10.30.0.250";
+        ipv6SubnetId = "0x30";
+      };
+      iotLocal = {
+        vlan = 31;
+        interface = "br-ap.31";
+        subnet = "10.30.1.0/24";
+        gateway = "10.30.1.1";
+        poolStart = "10.30.1.100";
+        poolEnd = "10.30.1.250";
+        internet = false;
+      };
+      guest = {
+        vlan = 40;
+        interface = "br-ap.40";
+        subnet = "10.40.0.0/24";
+        gateway = "10.40.0.1";
+        poolStart = "10.40.0.100";
+        poolEnd = "10.40.0.250";
+        ipv6SubnetId = "0x40";
+      };
+      mgmt = {
+        vlan = 50;
+        interface = "br-ap.50";
+        subnet = "10.50.0.0/24";
+        gateway = "10.50.0.1";
+        poolStart = "10.50.0.100";
+        poolEnd = "10.50.0.200";
+        trusted = true;
+        reservations.cudy-ap11000 = {
+          ip = "10.50.0.2";
+          mac = "d4:0d:ab:33:ac:73";
+        };
+      };
+      dmz = {
+        vlan = 60;
+        interface = "br-ap.60";
+        subnet = "10.60.0.0/24";
+        gateway = "10.60.0.1";
+        poolStart = "10.60.0.100";
+        poolEnd = "10.60.0.200";
+        ipv6SubnetId = "0x60";
+      };
     };
 
-    leetzi = {
-      genus = "cyriocosmus";
-      ip = "192.168.4.51";
-      kvm.ip = "192.168.4.91";
-      # DGX OS; root takes keys only, added via sparkrun's sudo.
-      bootstrapTarget = "root@192.168.4.51";
-      roles = [
-        "gpu"
-        "inference"
-      ];
-    };
-    elegans = {
-      genus = "cyriocosmus";
-      ip = "192.168.4.50";
-      kvm.ip = "192.168.4.92";
-      # DGX OS; root takes keys only, added via sparkrun's sudo.
-      bootstrapTarget = "root@192.168.4.50";
-      roles = [
-        "gpu"
-        "inference"
-      ];
+    nodes = {
+      seladonia = {
+        genus = "typhochlaena";
+        ip = "10.20.0.1";
+        mac = "38:05:25:36:e7:6e";
+        kvm.ip = "10.20.0.21";
+        bootstrapTarget = "root@192.168.4.39"; # Proxmox (pre-cutover)
+        roles = [
+          "edge"
+          "router"
+          "services"
+        ];
+      };
+      chilense = {
+        genus = "homoeomma";
+        ip = "10.20.0.10";
+        mac = "74:19:f8:1f:2d:71";
+        kvm.ip = "10.20.0.22";
+        roles = [ "desktop" ];
+      };
+      albipes = {
+        genus = "hapalotremus";
+        ip = "10.20.0.20";
+        mac = "6c:1f:f7:3f:ba:59";
+        kvm.ip = "10.20.0.23";
+        bootstrapTarget = "root@192.168.4.41"; # UGOS, root SSH enabled for provisioning
+        roles = [
+          "storage"
+          "backup"
+          "ups-server"
+        ];
+      };
+      vangoghi = {
+        network = "home";
+        genus = "hapalopus";
+        ip = "10.10.0.11";
+        mac = "f8:a2:d6:5c:3b:cb";
+        sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPV+7EaJU4vFSGPnEjRZvv945ixEeYhFmu6RmzIlfTYJ";
+        bootstrapTarget = "root@10.10.0.11";
+        roles = [
+          "desktop"
+          "console"
+        ];
+      };
+
+      elegans = {
+        genus = "cyriocosmus";
+        ip = "10.20.0.50";
+        mac = "30:c5:99:bc:e7:99";
+        kvm.ip = "10.20.0.24";
+        # DGX OS; root takes keys only, added via sparkrun's sudo.
+        bootstrapTarget = "root@192.168.4.50";
+        roles = [
+          "gpu"
+          "inference"
+        ];
+      };
+      leetzi = {
+        genus = "cyriocosmus";
+        ip = "10.20.0.51";
+        kvm.ip = "10.20.0.25";
+        # DGX OS; root takes keys only, added via sparkrun's sudo.
+        bootstrapTarget = "root@192.168.4.51";
+        roles = [
+          "gpu"
+          "inference"
+        ];
+      };
     };
   };
 }

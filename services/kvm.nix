@@ -1,6 +1,6 @@
 # Out-of-band ESP-KVM fleet: trusted TLS reverse proxy on seladonia and private
-# DNS for WireGuard peers, restricted to WireGuard and the LAN. Direct LAN IPs
-# remain reachable as break-glass (<name>-kvm) if seladonia is down.
+# DNS for WireGuard and trusted LAN zones. Direct lab IPs remain reachable as
+# break-glass (<name>-kvm) if seladonia is down.
 { config, lib, ... }:
 let
   inherit (config.homelab)
@@ -8,13 +8,15 @@ let
     lan
     kvm
     wireguard
+    networks
     nodes
     ;
 
   kvmNodes = lib.filterAttrs (_: node: node.kvm != null) nodes;
   allowedSources = [
     wireguard.subnet
-    lan.subnet
+    networks.home.subnet
+    networks.lab.subnet
   ];
 in
 {

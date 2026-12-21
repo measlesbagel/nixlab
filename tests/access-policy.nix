@@ -126,8 +126,26 @@ let
       deny = everyone;
     }
     {
-      # Phones, IoT and guests on the LAN.
-      source = "192.168.4.200";
+      # Phones and media gear on Home.
+      source = "10.10.0.200";
+      dst = hosts;
+      deny = everyone;
+    }
+    {
+      # Unmanaged DHCP clients on Homelab.
+      source = "10.20.0.200";
+      dst = hosts;
+      deny = everyone;
+    }
+    {
+      # IoT devices.
+      source = "10.30.0.200";
+      dst = hosts;
+      deny = everyone;
+    }
+    {
+      # Guest Wi-Fi clients.
+      source = "10.40.0.200";
       dst = hosts;
       deny = everyone;
     }
