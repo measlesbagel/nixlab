@@ -72,6 +72,7 @@
             dir = ./hosts/seladonia;
             modules = [
               ./modules/btrfs.nix
+              ./services/router.nix
               ./services/caddy.nix
               ./services/ddns.nix
               ./services/pocket-id.nix

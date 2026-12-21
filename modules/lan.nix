@@ -7,12 +7,20 @@
 let
   inherit (config.homelab)
     lan
-    kvm
     wireguard
+    networks
     nodes
     ;
-  kvmNodes = lib.filterAttrs (_: node: node.kvm != null) nodes;
-  routesViaEndpoint = config.networking.hostName != wireguard.endpoint;
+  hostName = config.networking.hostName;
+  selfNode = nodes.${hostName};
+  routesViaEndpoint = hostName != wireguard.endpoint;
+  hostGateway = networks.${selfNode.network}.gateway;
+  # Non-10GbE devices sharing the lab L2 domain (ESP-KVMs on the PoE switch)
+  # cannot accept jumbo frames from 10GbE hosts.
+  labMtu1500Ips = lib.filter (ip: ip != null) (
+    lib.mapAttrsToList (_: node: if node.kvm != null then node.kvm.ip else null) nodes
+  );
+  needsLabMtu1500 = routesViaEndpoint && selfNode.network == "lab" && labMtu1500Ips != [ ];
 in
 {
   options.homelab.lan.uplinkDrivers = lib.mkOption {
@@ -40,35 +48,23 @@ in
       ) config.homelab.lan.uplinkDrivers
     );
 
-    networking.hosts = lib.mkMerge [
-      (lib.mapAttrs' (
-        name: node:
-        lib.nameValuePair node.ip [
-          name
-          "${name}.${lan.domain}"
-        ]
-      ) nodes)
-      (lib.mapAttrs' (
-        name: node:
-        lib.nameValuePair node.kvm.ip [
-          "${name}-kvm"
-          "${name}-kvm.${lan.domain}"
-        ]
-      ) kvmNodes)
-      {
-        ${nodes.seladonia.ip} = lib.mapAttrsToList (name: _: "${name}.${kvm.domain}") kvmNodes;
-      }
-    ];
+    networking.hosts = lib.mapAttrs' (
+      name: node:
+      lib.nameValuePair node.ip [
+        name
+        "${name}.${lan.domain}"
+      ]
+    ) nodes;
 
-    # Replies to WireGuard peers go back through the endpoint, not the router,
-    # so the firewall can tell a peer's address from the endpoint's.
+    # Replies to WireGuard peers go back through seladonia on this host's zone
+    # so the firewall sees each peer's real address.
     systemd.services.wireguard-route = lib.mkIf routesViaEndpoint {
       description = "Route the WireGuard subnet through its endpoint";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
       path = [ pkgs.iproute2 ];
-      script = "ip route replace ${wireguard.subnet} via ${nodes.${wireguard.endpoint}.ip}";
+      script = "ip route replace ${wireguard.subnet} via ${hostGateway}";
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -78,8 +74,37 @@ in
       };
     };
 
-    homelab.vmTest.unverifiable = lib.mkIf routesViaEndpoint {
-      "wireguard-route.service" = "needs the LAN gateway";
+    # Pin MTU 1500 host routes to non-10GbE peers (ESP-KVMs) on the MTU 9000 lab LAN.
+    systemd.services.lab-mtu1500-routes = lib.mkIf needsLabMtu1500 {
+      description = "Set MTU 1500 host routes for non-10GbE lab peers";
+      wantedBy = [ "multi-user.target" ];
+      wants = [ "network-online.target" ];
+      after = [ "network-online.target" ];
+      path = [
+        pkgs.gawk
+        pkgs.iproute2
+      ];
+      script = ''
+        dev=$(ip -o -4 route show ${networks.lab.subnet} | awk '{print $3; exit}')
+        [ -n "$dev" ]
+        ${lib.concatMapStringsSep "\n" (
+          ip: ''ip route replace ${ip}/32 dev "$dev" scope link mtu 1500''
+        ) labMtu1500Ips}
+      '';
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        Restart = "on-failure";
+        RestartSec = 10;
+      };
     };
+
+    homelab.vmTest.unverifiable =
+      lib.optionalAttrs routesViaEndpoint {
+        "wireguard-route.service" = "needs the LAN gateway";
+      }
+      // lib.optionalAttrs needsLabMtu1500 {
+        "lab-mtu1500-routes.service" = "needs the lab LAN interface";
+      };
   };
 }

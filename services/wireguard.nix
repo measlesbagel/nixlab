@@ -1,11 +1,16 @@
-# Remote access: the one WireGuard endpoint, with a router port forward to it.
+# Remote access: the one WireGuard endpoint, terminated directly on seladonia.
 # Lab hosts route the subnet back here (modules/lan.nix), so they see each
 # peer's own address; anything else on the LAN sees this host.
 { config, lib, ... }:
 let
-  inherit (config.homelab) domain lan wireguard;
+  inherit (config.homelab)
+    domain
+    networks
+    wireguard
+    ;
   prefix = lib.last (lib.splitString "/" wireguard.subnet);
   labIps = lib.mapAttrsToList (_: node: node.ip) config.homelab.nodes;
+  internalSubnets = lib.mapAttrsToList (_: z: z.subnet) networks;
 in
 {
   networking.wireguard.interfaces.wg0 = {
@@ -25,10 +30,10 @@ in
     allowedUDPPorts = [ wireguard.port ];
     filterForward = true;
     extraForwardRules = ''
-      iifname "wg0" ip daddr ${lan.subnet} accept
+      iifname "wg0" ip daddr { ${lib.concatStringsSep ", " internalSubnets} } accept
     '';
   };
-  boot.kernel.sysctl."net.ipv4.ip_forward" = 1;
+  boot.kernel.sysctl."net.ipv4.ip_forward" = lib.mkDefault 1;
 
   networking.nftables.tables.wireguard-nat = {
     family = "ip";
