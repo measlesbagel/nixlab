@@ -294,7 +294,10 @@ in
         ip = "10.20.0.1";
         mac = "38:05:25:36:e7:6e";
         sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICZ16UQxw+7/mdsoVsWffR7RvWceKoodwgxNByLtlexP";
-        kvm.ip = "10.20.0.101";
+        kvm = {
+          ip = "10.20.0.101";
+          mac = "e8:f6:0a:eb:ad:97";
+        };
         roles = [
           "edge"
           "router"
@@ -305,14 +308,20 @@ in
         genus = "homoeomma";
         ip = "10.20.0.10";
         mac = "74:19:f8:1f:2d:71";
-        kvm.ip = "10.20.0.110";
+        kvm = {
+          ip = "10.20.0.110";
+          mac = "e8:f6:0a:eb:80:7d";
+        };
         roles = [ "desktop" ];
       };
       albipes = {
         genus = "hapalotremus";
         ip = "10.20.0.20";
         mac = "6c:1f:f7:3f:ba:59";
-        kvm.ip = "10.20.0.120";
+        kvm = {
+          ip = "10.20.0.120";
+          mac = "e8:f6:0a:e8:17:25";
+        };
         bootstrapTarget = "root@albipes.lan.measlesbagel.dev"; # UGOS, root SSH enabled for provisioning
         roles = [
           "storage"
@@ -337,7 +346,10 @@ in
         genus = "cyriocosmus";
         ip = "10.20.0.50";
         mac = "30:c5:99:bc:e7:99";
-        kvm.ip = "10.20.0.150";
+        kvm = {
+          ip = "10.20.0.150";
+          mac = "e8:f6:0a:e7:fd:9a";
+        };
         # DGX OS; root takes keys only, added via sparkrun's sudo.
         bootstrapTarget = "root@elegans.lan.measlesbagel.dev";
         roles = [
@@ -349,7 +361,10 @@ in
         genus = "cyriocosmus";
         ip = "10.20.0.51";
         mac = "30:c5:99:bc:ee:e9";
-        kvm.ip = "10.20.0.151";
+        kvm = {
+          ip = "10.20.0.151";
+          mac = "80:f1:b2:da:e1:de";
+        };
         # DGX OS; root takes keys only, added via sparkrun's sudo.
         bootstrapTarget = "root@leetzi.lan.measlesbagel.dev";
         roles = [
