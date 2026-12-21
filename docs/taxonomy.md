@@ -13,6 +13,7 @@ Sparks, and SSH login rules and their tests name sources by genus
 | Lab | *Typhochlaena* | *T. seladonia* | Lives in a silk retreat behind a trapdoor under tree bark; the lab is the door everything passes through. |
 | NAS | *Hapalotremus* | *H. albipes* | Its genus burrows in the high Andes, one species above 4,400 m: cold storage. |
 | Workstation | *Homoeomma* | *H. chilense* | The one you live with. |
+| Control deck | *Hapalopus* | *H. vangoghi* | Bold display dwarfs; *H. vangoghi* is named for Vincent van Gogh. |
 | Sparks | *Cyriocosmus* | *C. leetzi*, *C. elegans* | Dwarf tigers, among the smallest tarantulas, on the biggest compute. |
 
 ## Adding a host
@@ -29,4 +30,5 @@ Unused species:
 - *Typhochlaena*: `curumim`, `costae`, `amma`, `paschoali`
 - *Hapalotremus*: `major`, `apasanka`, `hananqheswa`, `kaderkai`
 - *Homoeomma*: `familiare`, `uruguayense`, `montanum`
+- *Hapalopus*: `formosus`, `coloratus`, `triseriatus`, `guerreroi`, `nigriventris`, `platnicki`, `planetearth`
 - *Cyriocosmus*: `ritae`, `bertae`, `pribiki`, `sellatus`

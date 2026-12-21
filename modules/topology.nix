@@ -142,6 +142,16 @@ in
       ip = "192.168.4.21";
       roles = [ "desktop" ];
     };
+    vangoghi = {
+      genus = "hapalopus";
+      ip = "192.168.4.31";
+      sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPV+7EaJU4vFSGPnEjRZvv945ixEeYhFmu6RmzIlfTYJ";
+      bootstrapTarget = "root@192.168.4.31"; # NixOS live USB over Wi-Fi
+      roles = [
+        "desktop"
+        "console"
+      ];
+    };
 
     leetzi = {
       genus = "cyriocosmus";

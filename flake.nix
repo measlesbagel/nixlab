@@ -106,6 +106,16 @@
               ./services/model-sync.nix
             ];
           };
+          vangoghi = {
+            system = "x86_64-linux";
+            vmTest = true;
+            dir = ./hosts/vangoghi;
+            modules = [
+              ./modules/btrfs.nix
+              ./modules/desktop.nix
+              inputs.hjem.nixosModules.default
+            ];
+          };
           leetzi = {
             system = "aarch64-linux";
             dir = ./hosts/leetzi;

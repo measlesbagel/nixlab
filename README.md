@@ -22,6 +22,7 @@ Bare-metal NixOS homelab monorepo, the public source of truth for the fleet.
 | seladonia | mini PC — services plane (edge, postgres, media apps) |
 | albipes | NAS — btrfs RAID1, NFS (music, models), RustFS S3 |
 | chilense | desktop — personal computer, dev env, RTX 4090 |
+| vangoghi | control deck — Acer Spin 5 touchscreen, sketchpad, Noctalia desktop |
 | leetzi, elegans | Asus GX10 (GB10, aarch64) inference nodes |
 
 Hosts are named after dwarf tarantulas: [docs/taxonomy.md](docs/taxonomy.md).
