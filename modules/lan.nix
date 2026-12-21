@@ -5,7 +5,13 @@
   ...
 }:
 let
-  inherit (config.homelab) lan wireguard nodes;
+  inherit (config.homelab)
+    lan
+    kvm
+    wireguard
+    nodes
+    ;
+  kvmNodes = lib.filterAttrs (_: node: node.kvm != null) nodes;
   routesViaEndpoint = config.networking.hostName != wireguard.endpoint;
 in
 {
@@ -34,13 +40,25 @@ in
       ) config.homelab.lan.uplinkDrivers
     );
 
-    networking.hosts = lib.mapAttrs' (
-      name: node:
-      lib.nameValuePair node.ip [
-        name
-        "${name}.${lan.domain}"
-      ]
-    ) nodes;
+    networking.hosts = lib.mkMerge [
+      (lib.mapAttrs' (
+        name: node:
+        lib.nameValuePair node.ip [
+          name
+          "${name}.${lan.domain}"
+        ]
+      ) nodes)
+      (lib.mapAttrs' (
+        name: node:
+        lib.nameValuePair node.kvm.ip [
+          "${name}-kvm"
+          "${name}-kvm.${lan.domain}"
+        ]
+      ) kvmNodes)
+      {
+        ${nodes.seladonia.ip} = lib.mapAttrsToList (name: _: "${name}.${kvm.domain}") kvmNodes;
+      }
+    ];
 
     # Replies to WireGuard peers go back through the endpoint, not the router,
     # so the firewall can tell a peer's address from the endpoint's.
