@@ -28,12 +28,14 @@ in
     name: node:
     lib.nameValuePair "${name}.${kvm.domain}" {
       public = false;
-      # Preserve the incoming Host header: ESP-KVM's CSRF check compares Origin
-      # directly against Host. Cap idle backend sockets for the ESP32-P4.
+      # Explicitly preserve incoming Host: Caddy's HTTPS transport otherwise
+      # rewrites Host to the upstream IP:443, breaking ESP-KVM's Origin == Host
+      # check on WebRTC and WebSockets. Cap idle sockets for the ESP32-P4.
       extraConfig = ''
         @allowed remote_ip ${lib.concatStringsSep " " allowedSources}
         handle @allowed {
           reverse_proxy https://${node.kvm.ip} {
+            header_up Host {http.request.host}
             flush_interval -1
             transport http {
               tls_insecure_skip_verify
