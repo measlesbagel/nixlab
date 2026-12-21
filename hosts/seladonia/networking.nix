@@ -35,8 +35,9 @@ let
         Announce = true;
       };
       ipv6SendRAConfig = lib.mkIf (zone.ipv6SubnetId != null) {
-        EmitDNS = true;
-        DNS = "_link_local";
+        # Clients use Unbound over static IPv4 gateways so split-horizon views
+        # stay enforced without matching dynamic ISP IPv6 prefixes.
+        EmitDNS = false;
       };
     };
   };
@@ -140,7 +141,7 @@ in
         };
         dhcpV6Config = {
           UseDNS = false;
-          PrefixDelegationHint = "::/56";
+          PrefixDelegationHint = "::/60";
           WithoutRA = "solicit";
         };
         ipv6AcceptRAConfig = {
@@ -188,8 +189,7 @@ in
           Announce = true;
         };
         ipv6SendRAConfig = {
-          EmitDNS = true;
-          DNS = "_link_local";
+          EmitDNS = false;
         };
         # Keep jumbo frames between 10GbE hosts while clamping MTU 1500 to non-10GbE ESP-KVMs.
         routes = map (ip: {

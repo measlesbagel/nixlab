@@ -207,7 +207,7 @@ in
         poolStart = "10.10.0.100";
         poolEnd = "10.10.0.250";
         trusted = true;
-        ipv6SubnetId = "0x10";
+        ipv6SubnetId = "0x1";
         reservations = {
           shield = {
             ip = "10.10.0.20";
@@ -231,7 +231,7 @@ in
         poolStart = "10.20.0.200";
         poolEnd = "10.20.0.250";
         trusted = true;
-        ipv6SubnetId = "0x20";
+        ipv6SubnetId = "0x2";
       };
       iot = {
         vlan = 30;
@@ -240,7 +240,7 @@ in
         gateway = "10.30.0.1";
         poolStart = "10.30.0.100";
         poolEnd = "10.30.0.250";
-        ipv6SubnetId = "0x30";
+        ipv6SubnetId = "0x3";
       };
       iotLocal = {
         vlan = 31;
@@ -258,7 +258,7 @@ in
         gateway = "10.40.0.1";
         poolStart = "10.40.0.100";
         poolEnd = "10.40.0.250";
-        ipv6SubnetId = "0x40";
+        ipv6SubnetId = "0x4";
       };
       mgmt = {
         vlan = 50;
@@ -280,7 +280,7 @@ in
         gateway = "10.60.0.1";
         poolStart = "10.60.0.100";
         poolEnd = "10.60.0.200";
-        ipv6SubnetId = "0x60";
+        ipv6SubnetId = "0x6";
       };
     };
 
