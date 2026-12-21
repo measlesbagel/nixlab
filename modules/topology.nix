@@ -196,7 +196,13 @@ in
 
   config.homelab = {
     breakGlassKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMmndbVwzFxA4x1OmneXuIxGUikyyL9Mj/cGu3MPR7IL";
-    wireguard.publicKey = "l9ayZibZ1YiaOFxbjWZ27/OH0UAHtVgq3xG8tSEuEyU=";
+    wireguard = {
+      publicKey = "l9ayZibZ1YiaOFxbjWZ27/OH0UAHtVgq3xG8tSEuEyU=";
+      peers.phone = {
+        ip = "10.100.0.2";
+        publicKey = "kG4KRpk88V54ABKiDbXbZllmcfYdkYD7kxuvX5j0rBM=";
+      };
+    };
 
     networks = {
       home = {

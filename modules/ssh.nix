@@ -49,6 +49,7 @@ in
   };
 
   config = {
+    homelab.ssh.pocketId.clientId = "38b3d0f8-2e8d-4ba4-99a1-93d8f526dd9a";
     homelab.ssh.logins = lib.genAttrs people (_: admins);
 
     services.openssh.settings.AllowUsers = lib.concatLists (
