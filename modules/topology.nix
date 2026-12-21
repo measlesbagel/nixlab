@@ -274,8 +274,8 @@ in
         genus = "typhochlaena";
         ip = "10.20.0.1";
         mac = "38:05:25:36:e7:6e";
+        sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICZ16UQxw+7/mdsoVsWffR7RvWceKoodwgxNByLtlexP";
         kvm.ip = "10.20.0.101";
-        bootstrapTarget = "root@192.168.4.39"; # Proxmox (pre-cutover)
         roles = [
           "edge"
           "router"
