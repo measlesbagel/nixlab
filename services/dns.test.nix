@@ -51,18 +51,22 @@ in
         machine.succeed("[ -e /var/run/netns/peer ] || ${lib.getExe testPeer} ${peerIp}")
         machine.wait_until_succeeds(${builtins.toJSON lookups}, timeout=timedelta(minutes=1))
 
-        # Home clients resolve internal .lab names via their zone gateway.
+        # Home clients resolve internal .lab, reserved device, and private vhost names.
         machine.succeed(
             "ip addr add ${homeClientIp}/32 dev lo",
             '[ "$(${dig} +short -b ${homeClientIp} @${networks.home.gateway} seladonia.${lan.domain})" = "${nodes.seladonia.ip}" ]',
+            '[ "$(${dig} +short -b ${homeClientIp} @${networks.home.gateway} ap.${lan.domain})" = "${networks.mgmt.reservations.ap.ip}" ]',
+            '[ "$(${dig} +short -b ${homeClientIp} @${networks.home.gateway} ap.${domain})" = "${nodes.seladonia.ip}" ]',
             "ip addr del ${homeClientIp}/32 dev lo",
         )
 
-        # Guest and IoT get NXDOMAIN for internal .lab and .kvm records.
+        # Guest and IoT get NXDOMAIN for internal .lab, .kvm, and private vhost records.
         for ip, gw in [("${guestClientIp}", "${networks.guest.gateway}"), ("${iotClientIp}", "${networks.iot.gateway}")]:
             machine.succeed(
                 f"ip addr add {ip}/32 dev lo",
                 f"${dig} -b {ip} @{gw} seladonia.${lan.domain} | grep -q 'status: NXDOMAIN'",
+                f"${dig} -b {ip} @{gw} ap.${lan.domain} | grep -q 'status: NXDOMAIN'",
+                f"${dig} -b {ip} @{gw} ap.${domain} | grep -q 'status: NXDOMAIN'",
                 f"${dig} -b {ip} @{gw} elegans.${kvm.domain} | grep -q 'status: NXDOMAIN'",
                 f"ip addr del {ip}/32 dev lo",
             )

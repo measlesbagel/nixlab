@@ -213,8 +213,8 @@ in
         interface = "br-lab";
         subnet = "10.20.0.0/24";
         gateway = "10.20.0.1";
-        poolStart = "10.20.0.100";
-        poolEnd = "10.20.0.200";
+        poolStart = "10.20.0.200";
+        poolEnd = "10.20.0.250";
         trusted = true;
         ipv6SubnetId = "0x20";
       };
@@ -253,7 +253,7 @@ in
         poolStart = "10.50.0.100";
         poolEnd = "10.50.0.200";
         trusted = true;
-        reservations.cudy-ap11000 = {
+        reservations.ap = {
           ip = "10.50.0.2";
           mac = "d4:0d:ab:33:ac:73";
         };
@@ -274,7 +274,7 @@ in
         genus = "typhochlaena";
         ip = "10.20.0.1";
         mac = "38:05:25:36:e7:6e";
-        kvm.ip = "10.20.0.21";
+        kvm.ip = "10.20.0.101";
         bootstrapTarget = "root@192.168.4.39"; # Proxmox (pre-cutover)
         roles = [
           "edge"
@@ -286,15 +286,15 @@ in
         genus = "homoeomma";
         ip = "10.20.0.10";
         mac = "74:19:f8:1f:2d:71";
-        kvm.ip = "10.20.0.22";
+        kvm.ip = "10.20.0.110";
         roles = [ "desktop" ];
       };
       albipes = {
         genus = "hapalotremus";
         ip = "10.20.0.20";
         mac = "6c:1f:f7:3f:ba:59";
-        kvm.ip = "10.20.0.23";
-        bootstrapTarget = "root@192.168.4.41"; # UGOS, root SSH enabled for provisioning
+        kvm.ip = "10.20.0.120";
+        bootstrapTarget = "root@albipes.lab.measlesbagel.dev"; # UGOS, root SSH enabled for provisioning
         roles = [
           "storage"
           "backup"
@@ -307,7 +307,7 @@ in
         ip = "10.10.0.11";
         mac = "f8:a2:d6:5c:3b:cb";
         sshHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPV+7EaJU4vFSGPnEjRZvv945ixEeYhFmu6RmzIlfTYJ";
-        bootstrapTarget = "root@10.10.0.11";
+        bootstrapTarget = "root@vangoghi.lab.measlesbagel.dev";
         roles = [
           "desktop"
           "console"
@@ -318,9 +318,9 @@ in
         genus = "cyriocosmus";
         ip = "10.20.0.50";
         mac = "30:c5:99:bc:e7:99";
-        kvm.ip = "10.20.0.24";
+        kvm.ip = "10.20.0.150";
         # DGX OS; root takes keys only, added via sparkrun's sudo.
-        bootstrapTarget = "root@192.168.4.50";
+        bootstrapTarget = "root@elegans.lab.measlesbagel.dev";
         roles = [
           "gpu"
           "inference"
@@ -329,9 +329,9 @@ in
       leetzi = {
         genus = "cyriocosmus";
         ip = "10.20.0.51";
-        kvm.ip = "10.20.0.25";
+        kvm.ip = "10.20.0.151";
         # DGX OS; root takes keys only, added via sparkrun's sudo.
-        bootstrapTarget = "root@192.168.4.51";
+        bootstrapTarget = "root@leetzi.lab.measlesbagel.dev";
         roles = [
           "gpu"
           "inference"

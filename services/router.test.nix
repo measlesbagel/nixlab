@@ -9,7 +9,12 @@
   ...
 }:
 let
-  inherit (config.homelab) networks nodes;
+  inherit (config.homelab)
+    domain
+    networks
+    nodes
+    ;
+  apHost = "ap.${domain}";
   kvmIps = lib.filter (ip: ip != null) (
     lib.mapAttrsToList (_: node: if node.kvm != null then node.kvm.ip else null) nodes
   );
@@ -17,6 +22,7 @@ let
   udhcpc = lib.getExe' pkgs.busybox "udhcpc";
   trueBin = lib.getExe' pkgs.coreutils "true";
   nc = lib.getExe' pkgs.netcat-openbsd "nc";
+  curl = lib.getExe pkgs.curl;
 
   checkZoneInterfaces = lib.concatLines (
     lib.mapAttrsToList (
@@ -88,6 +94,20 @@ in
             "ip netns del ns-guest",
             "ip link del veth-guest-h || true",
         )
+
+        # Verify AP admin vhost is gated to trusted zones (502 with no real AP in VM) and 403 elsewhere.
+        for allowed_ip in ["${nodes.chilense.ip}", "10.10.0.200"]:
+            machine.succeed(
+                f"ip addr add {allowed_ip}/32 dev lo",
+                f'[ "$(${curl} -sk -o /dev/null -w %{{http_code}} --interface {allowed_ip} --resolve ${apHost}:443:127.0.0.1 https://${apHost}/)" = 502 ]',
+                f"ip addr del {allowed_ip}/32 dev lo",
+            )
+        for denied_ip in ["10.30.0.200", "10.40.0.200", "203.0.113.10"]:
+            machine.succeed(
+                f"ip addr add {denied_ip}/32 dev lo",
+                f'[ "$(${curl} -sk -o /dev/null -w %{{http_code}} --interface {denied_ip} --resolve ${apHost}:443:127.0.0.1 https://${apHost}/)" = 403 ]',
+                f"ip addr del {denied_ip}/32 dev lo",
+            )
 
         # Verify nftables ruleset contains WAN NAT, MSS clamping, and excludes iotLocal from WAN.
         rules = machine.succeed("nft list ruleset")

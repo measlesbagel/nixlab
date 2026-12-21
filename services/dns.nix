@@ -1,6 +1,6 @@
 # Local DNS resolver on seladonia: serves WireGuard peers and every routed LAN
-# zone, with a split-horizon view hiding internal .lab and .kvm records from
-# untrusted zones (IoT, Guest, DMZ).
+# zone, with a split-horizon view hiding internal .lab, .kvm, and private
+# reverse-proxy records from untrusted zones (IoT, Guest, DMZ).
 { config, lib, ... }:
 let
   inherit (config.homelab)
@@ -13,8 +13,15 @@ let
 
   allZones = lib.attrValues networks;
   untrustedZones = lib.filter (z: !z.trusted) allZones;
-  publicVhosts = lib.attrNames (
-    lib.filterAttrs (_: vhost: vhost.public) config.services.caddy.virtualHosts
+  # Every Caddy vhost except *.kvm.<domain> (which services/kvm.nix registers).
+  caddyVhosts = lib.filterAttrs (
+    name: _: !(lib.hasSuffix ".${kvm.domain}" name)
+  ) config.services.caddy.virtualHosts;
+  privateVhosts = lib.attrNames (lib.filterAttrs (_: vhost: !vhost.public) caddyVhosts);
+  reservationData = lib.concatLists (
+    map (
+      zone: lib.mapAttrsToList (name: res: ''"${name}.${lan.domain}. A ${res.ip}"'') zone.reservations
+    ) allZones
   );
 in
 {
@@ -44,7 +51,8 @@ in
         local-zone = [ ''"${lan.domain}." static'' ];
         local-data =
           lib.mapAttrsToList (name: node: ''"${name}.${lan.domain}. A ${node.ip}"'') nodes
-          ++ map (host: ''"${host}. A ${nodes.seladonia.ip}"'') publicVhosts;
+          ++ reservationData
+          ++ map (host: ''"${host}. A ${nodes.seladonia.ip}"'') (lib.attrNames caddyVhosts);
       };
       view = [
         {
@@ -53,7 +61,8 @@ in
           local-zone = [
             ''"${lan.domain}." always_nxdomain''
             ''"${kvm.domain}." always_nxdomain''
-          ];
+          ]
+          ++ map (host: ''"${host}." always_nxdomain'') privateVhosts;
         }
       ];
     };

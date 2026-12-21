@@ -1,9 +1,15 @@
 # Edge router services on seladonia: Kea DHCPv4 with declarative reservations,
 # IPv4/IPv6 forwarding, WAN NAT, TCP MSS clamping across MTU 9000/1500
 # boundaries, and zone-based nftables firewall policies.
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 let
   inherit (config.homelab)
+    domain
     lan
     networks
     nodes
@@ -14,6 +20,12 @@ let
   trustedZones = lib.filter (z: z.trusted) allZones;
   untrustedZones = lib.filter (z: !z.trusted) allZones;
   internetZones = lib.filter (z: z.internet) allZones;
+  apAllowedSources = [
+    wireguard.subnet
+    networks.home.subnet
+    networks.lab.subnet
+  ];
+  apHost = "ap.${domain}";
 
   ifaceSet = ifaces: lib.concatMapStringsSep ", " (i: ''"${i}"'') ifaces;
 
@@ -114,6 +126,21 @@ in
   systemd.services.kea-dhcp4-server = {
     after = [ "systemd-networkd.service" ];
     wants = [ "systemd-networkd.service" ];
+    path = [ pkgs.iproute2 ];
+    # Wait for systemd-networkd to finish configuring every bridge/VLAN SVI so
+    # Kea never races link-up and skips raw DHCP sockets at boot.
+    preStart = ''
+      for _ in $(seq 1 60); do
+        ready=1
+        ${lib.concatMapStringsSep "\n" (z: ''
+          ip link show dev ${z.interface} 2>/dev/null | grep -q LOWER_UP \
+            && ip -4 addr show dev ${z.interface} 2>/dev/null | grep -q "inet ${z.gateway}/24" \
+            || ready=0
+        '') allZones}
+        [ "$ready" -eq 1 ] && break
+        sleep 0.5
+      done
+    '';
   };
 
   networking.firewall = {
@@ -205,12 +232,28 @@ in
     '';
   };
 
+  # Private HTTPS reverse proxy for the Cudy AP11000 admin UI (never published to DDNS).
+  services.caddy.virtualHosts.${apHost} = {
+    public = false;
+    extraConfig = ''
+      @allowed remote_ip ${lib.concatStringsSep " " apAllowedSources}
+      handle @allowed {
+        reverse_proxy http://${networks.mgmt.reservations.ap.ip}
+      }
+      respond 403
+    '';
+  };
+
   homelab.watchdog.healthChecks = [ "systemctl is-active --quiet kea-dhcp4-server.service" ];
 
   assertions = [
     {
       assertion = lib.all (z: z.subnet != wireguard.subnet) (trustedZones ++ untrustedZones);
       message = "Router zone subnets must not overlap the WireGuard subnet.";
+    }
+    {
+      assertion = !(lib.elem apHost config.services.cloudflare-dyndns.domains);
+      message = "AP admin vhost must never be published to public Cloudflare DDNS.";
     }
   ];
 }
