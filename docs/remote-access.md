@@ -42,6 +42,21 @@ peers and the LAN and never published to public Cloudflare DNS. Direct LAN
 addresses also answer as `<name>-kvm` and `<name>-kvm.lan.measlesbagel.dev`
 for break-glass access when seladonia is down.
 
+Fleet settings and per-blade `/mcp` agent tokens are managed declaratively from
+`services/kvm.nix`:
+
+```console
+nix run .#kvm-sync -- --apply --mint-tokens
+```
+
+Credentials stay in the `private` 1Password vault (`op://private/espkvm` for
+console login, `op://private/espkvm-mcp-tokens/<host>` for scoped MCP Bearer
+tokens), never in `homelab`, so a compromised host cannot take over the KVM
+plane. `kvm-mcp <host>` bridges stdio MCP clients directly to each blade's
+native `POST /mcp` endpoint using its 1Password token (and automatically uses
+`~/.config/nixlab/op-private-token` if a read-only `private` service account
+token is installed there).
+
 ## One-time setup
 
 Do these in order; each step is safe to merge on its own.
