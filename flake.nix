@@ -358,6 +358,30 @@
 
             apps.deploy.program = lib.getExe config.packages.deploy;
 
+            packages.kvm-sync =
+              let
+                fleetFile = pkgs.writeText "kvm-fleet.json" (
+                  builtins.toJSON {
+                    inherit (inputs.self.nixosConfigurations.seladonia.config.homelab.kvm) fleet tokenScopes;
+                  }
+                );
+              in
+              pkgs.writers.writePython3Bin "kvm-sync" { flakeIgnore = [ "E501" ]; } (
+                lib.replaceStrings [ "@fleetFile@" ] [ "${fleetFile}" ] (builtins.readFile ./scripts/kvm-sync.py)
+              );
+            apps.kvm-sync.program = lib.getExe config.packages.kvm-sync;
+
+            packages.kvm-mcp =
+              let
+                fleetFile = pkgs.writeText "kvm-fleet.json" (
+                  builtins.toJSON inputs.self.nixosConfigurations.seladonia.config.homelab.kvm.fleet
+                );
+              in
+              pkgs.writers.writePython3Bin "kvm-mcp" { flakeIgnore = [ "E501" ]; } (
+                lib.replaceStrings [ "@fleetFile@" ] [ "${fleetFile}" ] (builtins.readFile ./scripts/kvm-mcp.py)
+              );
+            apps.kvm-mcp.program = lib.getExe config.packages.kvm-mcp;
+
             devShells.default = pkgs.mkShell {
               packages = [
                 pkgs.colmena
