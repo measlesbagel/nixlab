@@ -1,0 +1,52 @@
+namespace kvm_sync
+
+test "parse_args handles flags and host subset" {
+    let opts = parse_args(["--apply", "--mint-tokens", "seladonia", "albipes"], "/tmp/f.json")?
+    assert opts.apply
+    assert opts.mint_tokens
+    assert !opts.rotate_tokens
+    assert opts.fleet_file == "/tmp/f.json"
+    assert opts.hosts.len() == 2
+    assert opts.hosts[0] == "seladonia"
+    assert opts.hosts[1] == "albipes"
+}
+
+test "diff_settings detects only drifted keys and encodes valid JSON patch" {
+    let desired = std.json.Value.parse("{\"vid_codec\":1,\"agent_api\":true,\"pwr_wol_mac\":\"aa:bb:cc:dd:ee:ff\"}")?
+    let current = std.json.Value.parse("{\"vid_codec\":1,\"agent_api\":false,\"pwr_wol_mac\":\"\",\"extra\":99}")?
+    let drifts = diff_settings(desired, current)
+    assert drifts.len() == 2
+    assert drifts[0].key == "agent_api"
+    assert drifts[1].key == "pwr_wol_mac"
+
+    let patch_text = encode_drift_patch(drifts)?
+    let parsed = std.json.Value.parse(patch_text)?
+    let a = parsed.get("agent_api")?.as_bool() ?? false
+    let m = parsed.get("pwr_wol_mac")?.as_str() ?? ""
+    assert a
+    assert m == "aa:bb:cc:dd:ee:ff"
+}
+
+test "scopes_match checks existence and both flags" {
+    let want = TokenScopes { input: true, power: true }
+    assert scopes_match(TokenStatus { exists: true, input: true, power: true }, want)
+    assert !scopes_match(TokenStatus { exists: false, input: true, power: true }, want)
+    assert !scopes_match(TokenStatus { exists: true, input: true, power: false }, want)
+}
+
+test "build_op_template merges existing fields and replaces rotated hosts" {
+    let existing = "{\"id\":\"abc\",\"title\":\"espkvm-mcp-tokens\",\"fields\":[{\"id\":\"albipes\",\"type\":\"CONCEALED\",\"label\":\"albipes\",\"value\":\"old-a\"},{\"id\":\"seladonia\",\"type\":\"CONCEALED\",\"label\":\"seladonia\",\"value\":\"keep-s\"}]}"
+    let tmpl = build_op_template(
+        "espkvm-mcp-tokens",
+        .Some(existing),
+        [TokenPair { host: "albipes", token: "new-a" }],
+    )?
+    assert tmpl.contains("\"value\":\"keep-s\"")
+    assert tmpl.contains("\"value\":\"new-a\"")
+    assert !tmpl.contains("old-a")
+}
+
+test "host_env_var uppercases and normalizes host name" {
+    assert host_env_var("seladonia")? == "ESPKVM_TOKEN_SELADONIA"
+    assert host_env_var("my-host")? == "ESPKVM_TOKEN_MY_HOST"
+}

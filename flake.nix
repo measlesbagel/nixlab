@@ -35,6 +35,11 @@
     nixos-dgx-spark.url = "github:graham33/nixos-dgx-spark";
     nixos-dgx-spark.inputs.disko.follows = "disko";
     nixos-dgx-spark.inputs.flake-parts.follows = "flake-parts";
+
+    blood-nix = {
+      url = "github:grisetio/blood-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -365,22 +370,26 @@
                     inherit (inputs.self.nixosConfigurations.seladonia.config.homelab.kvm) fleet tokenScopes;
                   }
                 );
+                unwrapped = inputs.blood-nix.lib.${system}.buildBloodPackage {
+                  pname = "kvm-sync";
+                  version = "0.1.0";
+                  src = ./tools/kvm-sync;
+                  doCheck = true;
+                  doLint = true;
+                };
               in
-              pkgs.writers.writePython3Bin "kvm-sync" { flakeIgnore = [ "E501" ]; } (
-                lib.replaceStrings [ "@fleetFile@" ] [ "${fleetFile}" ] (builtins.readFile ./scripts/kvm-sync.py)
-              );
+              pkgs.symlinkJoin {
+                name = "kvm-sync";
+                paths = [ unwrapped ];
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                postBuild = ''
+                  wrapProgram $out/bin/kvm-sync \
+                    --set-default KVM_FLEET_FILE "${fleetFile}" \
+                    --prefix PATH : "${lib.makeBinPath [ pkgs.curl ]}"
+                '';
+                meta.mainProgram = "kvm-sync";
+              };
             apps.kvm-sync.program = lib.getExe config.packages.kvm-sync;
-
-            packages.kvm-mcp =
-              let
-                fleetFile = pkgs.writeText "kvm-fleet.json" (
-                  builtins.toJSON inputs.self.nixosConfigurations.seladonia.config.homelab.kvm.fleet
-                );
-              in
-              pkgs.writers.writePython3Bin "kvm-mcp" { flakeIgnore = [ "E501" ]; } (
-                lib.replaceStrings [ "@fleetFile@" ] [ "${fleetFile}" ] (builtins.readFile ./scripts/kvm-mcp.py)
-              );
-            apps.kvm-mcp.program = lib.getExe config.packages.kvm-mcp;
 
             devShells.default = pkgs.mkShell {
               packages = [
@@ -389,6 +398,9 @@
                 inputs.opnix.packages.${system}.default
                 pkgs._1password-cli
                 pkgs.restic
+                config.packages.provision
+                config.packages.deploy
+                config.packages.kvm-sync
               ];
             };
           };

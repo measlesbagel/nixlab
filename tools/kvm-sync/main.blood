@@ -1,0 +1,682 @@
+namespace kvm_sync
+
+pub struct AppError {
+    pub msg: str
+}
+
+pub struct Options {
+    pub apply: bool
+    pub mint_tokens: bool
+    pub rotate_tokens: bool
+    pub export_env: Option<str>
+    pub login_item: str
+    pub token_vault: str
+    pub token_item: str
+    pub fleet_file: str
+    pub hosts: Vec<str>
+}
+
+@derive(Copy)
+pub struct TokenScopes {
+    pub input: bool
+    pub power: bool
+}
+
+pub struct BladeSpec {
+    pub name: str
+    pub url: str
+    pub settings: std.json.Value
+}
+
+pub struct FleetConfig {
+    pub blades: Vec<BladeSpec>
+    pub scopes: TokenScopes
+}
+
+pub struct Drift {
+    pub key: str
+    pub current: std.json.Value
+    pub desired: std.json.Value
+}
+
+@derive(Copy)
+pub struct TokenStatus {
+    pub exists: bool
+    pub input: bool
+    pub power: bool
+}
+
+pub struct TokenPair {
+    pub host: str
+    pub token: str
+}
+
+priv struct HttpReq {
+    cookie_jar: str
+    base_url: str
+    path: str
+    method: str
+    body_file: Option<str>
+}
+
+pub fn usage() -> str {
+    "usage: kvm-sync [--apply] [--mint-tokens] [--rotate-tokens] [--export-env PATH] [host ...]\n"
+}
+
+pub fn parse_args(args: [str], default_fleet_file: str) -> Options fails { AppError } {
+    let apply = false
+    let mint_tokens = false
+    let rotate_tokens = false
+    let export_env: Option<str> = .None
+    let login_item = "op://private/espkvm"
+    let token_vault = "private"
+    let token_item = "espkvm-mcp-tokens"
+    let fleet_file = default_fleet_file.clone()
+    let hosts: Vec<str> = []
+
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--apply" {
+            apply = true
+            i += 1
+        } else if arg == "--mint-tokens" {
+            mint_tokens = true
+            i += 1
+        } else if arg == "--rotate-tokens" {
+            rotate_tokens = true
+            i += 1
+        } else if arg == "--export-env" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--export-env requires a file path" }
+            }
+            export_env = .Some(args[i + 1].clone())
+            i += 2
+        } else if arg == "--login-item" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--login-item requires a value" }
+            }
+            login_item = args[i + 1].clone()
+            i += 2
+        } else if arg == "--token-vault" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--token-vault requires a value" }
+            }
+            token_vault = args[i + 1].clone()
+            i += 2
+        } else if arg == "--token-item" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--token-item requires a value" }
+            }
+            token_item = args[i + 1].clone()
+            i += 2
+        } else if arg == "--fleet-file" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--fleet-file requires a path" }
+            }
+            fleet_file = args[i + 1].clone()
+            i += 2
+        } else if arg.starts_with("-") {
+            fail AppError { msg: "unknown flag: $arg" }
+        } else {
+            hosts.push(arg.clone())
+            i += 1
+        }
+    }
+
+    Options {
+        apply: apply,
+        mint_tokens: mint_tokens,
+        rotate_tokens: rotate_tokens,
+        export_env: export_env,
+        login_item: login_item,
+        token_vault: token_vault,
+        token_item: token_item,
+        fleet_file: fleet_file,
+        hosts: hosts,
+    }
+}
+
+pub fn parse_fleet_config(raw: str) -> FleetConfig fails { AppError } {
+    let doc = std.json.Value.parse(raw) catch {
+        e => fail AppError { msg: "invalid fleet JSON: ${e.format()}" }
+    }
+    let scopes_val = doc.get("tokenScopes") catch {
+        NotFound { .. } => fail AppError { msg: "fleet JSON missing tokenScopes" }
+    }
+    let input_scope = scopes_val.get("input") catch {
+        NotFound { .. } => fail AppError { msg: "tokenScopes missing input" }
+    }
+    let power_scope = scopes_val.get("power") catch {
+        NotFound { .. } => fail AppError { msg: "tokenScopes missing power" }
+    }
+    let scopes = TokenScopes {
+        input: input_scope.as_bool() ?? false,
+        power: power_scope.as_bool() ?? false,
+    }
+
+    let fleet_val = doc.get("fleet") catch {
+        NotFound { .. } => fail AppError { msg: "fleet JSON missing fleet" }
+    }
+    let blades: Vec<BladeSpec> = []
+    match fleet_val {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let name = keys[i].clone()
+                let entry = values[i].clone()
+                let url_v = entry.get("url") catch {
+                    NotFound { .. } => fail AppError { msg: "blade $name missing url" }
+                }
+                let .Some(url) = url_v.as_str() else {
+                    fail AppError { msg: "blade $name url must be string" }
+                }
+                let settings = entry.get("settings") catch {
+                    NotFound { .. } => fail AppError { msg: "blade $name missing settings" }
+                }
+                blades.push(BladeSpec { name: name, url: url, settings: settings })
+            }
+        }
+        _ => fail AppError { msg: "fleet must be a JSON object" }
+    }
+    FleetConfig { blades: blades, scopes: scopes }
+}
+
+priv fn opt_field(obj: std.json.Value, key: str) -> std.json.Value {
+    obj.get(key) catch { NotFound { .. } => std.json.Value.Null }
+}
+
+pub fn diff_settings(desired: std.json.Value, current: std.json.Value) -> Vec<Drift> {
+    let out: Vec<Drift> = []
+    match desired {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                let want = values[i].clone()
+                let got = opt_field(current, key)
+                if got != want {
+                    out.push(Drift { key: key, current: got, desired: want })
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn encode_drift_patch(drifts: [Drift]) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    for i in 0..drifts.len() {
+        if i > 0 {
+            out.push_byte(',')
+        }
+        std.json.push_str(mut out, drifts[i].key)
+        out.push_byte(':')
+        out.push_str(drifts[i].desired.encode())
+    }
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding settings patch" } }
+}
+
+pub fn parse_token_status(raw: str) -> TokenStatus fails { AppError } {
+    let v = std.json.Value.parse(raw) catch {
+        e => fail AppError { msg: "invalid agent-token response: ${e.format()}" }
+    }
+    let exists = opt_field(v, "exists").as_bool() ?? false
+    let input = opt_field(v, "input").as_bool() ?? false
+    let power = opt_field(v, "power").as_bool() ?? false
+    TokenStatus { exists: exists, input: input, power: power }
+}
+
+pub fn scopes_match(status: TokenStatus, want: TokenScopes) -> bool {
+    status.exists && status.input == want.input && status.power == want.power
+}
+
+pub fn encode_login_payload(user: str, password: str) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"user\":")
+    std.json.push_str(mut out, user)
+    out.push_str(",\"password\":")
+    std.json.push_str(mut out, password)
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding login payload" } }
+}
+
+pub fn encode_token_request(scopes: TokenScopes) -> str {
+    let inp = if scopes.input { "true" } else { "false" }
+    let pwr = if scopes.power { "true" } else { "false" }
+    "{\"input\":$inp,\"power\":$pwr}"
+}
+
+pub fn build_op_template(title: str, existing_json: Option<str>, minted: [TokenPair]) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    let updated_hosts: Set<str> = Set.new()
+    for i in 0..minted.len() {
+        updated_hosts.insert(minted[i].host.clone())
+    }
+
+    if existing_json is .Some(raw) {
+        let doc = std.json.Value.parse(raw) catch {
+            e => fail AppError { msg: "invalid 1Password item JSON: ${e.format()}" }
+        }
+        let existing_fields = opt_field(doc, "fields")
+        out.push_str("{\"title\":")
+        std.json.push_str(mut out, title)
+        out.push_str(",\"category\":\"API_CREDENTIAL\",\"fields\":[")
+        let wrote: u64 = 0
+        match existing_fields {
+            std.json.Value.List { items } => {
+                for i in 0..items.len() {
+                    let f = items[i].clone()
+                    let label = opt_field(f, "label").as_str() ?? ""
+                    if !label.is_empty() && updated_hosts.contains(label) {
+                        continue
+                    }
+                    if wrote > 0 {
+                        out.push_byte(',')
+                    }
+                    out.push_str(f.encode())
+                    wrote += 1
+                }
+            }
+            _ => {}
+        }
+        for i in 0..minted.len() {
+            if wrote > 0 {
+                out.push_byte(',')
+            }
+            push_op_field(mut out, minted[i].host, minted[i].token)
+            wrote += 1
+        }
+        out.push_str("]}")
+    } else {
+        out.push_str("{\"title\":")
+        std.json.push_str(mut out, title)
+        out.push_str(",\"category\":\"API_CREDENTIAL\",\"fields\":[")
+        for i in 0..minted.len() {
+            if i > 0 {
+                out.push_byte(',')
+            }
+            push_op_field(mut out, minted[i].host, minted[i].token)
+        }
+        out.push_str("]}")
+    }
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding 1Password template" } }
+}
+
+priv fn push_op_field(mut out: std.bytes.Bytes, host: str, token: str) {
+    out.push_str("{\"id\":")
+    std.json.push_str(mut out, host)
+    out.push_str(",\"type\":\"CONCEALED\",\"label\":")
+    std.json.push_str(mut out, host)
+    out.push_str(",\"value\":")
+    std.json.push_str(mut out, token)
+    out.push_byte('}')
+}
+
+pub fn host_env_var(host: str) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("ESPKVM_TOKEN_")
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c >= 'a' && c <= 'z' {
+            out.push_byte(c - 32)
+        } else if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+            out.push_byte(c)
+        } else {
+            out.push_byte('_')
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error formatting env var for $host" } }
+}
+
+priv fn write_secret_file(path: str, content: str) needs { std.sys.Fs, std.sys.Stdio } fails { AppError } {
+    let os_path = std.path.OsPath.from_str(path)
+    let fd = std.sys.Fs.open_mode_os(os_path, std.sys.OpenHow.ReadWriteCreateTrunc, 384) catch {
+        e => fail AppError { msg: "failed to create $path: ${std.text.show(e)}" }
+    }
+    let write_res = try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str(content))?
+    }
+    std.sys.Fs.close(move fd) catch {
+        e => std.sys.Stdio.eprintln("kvm-sync: warning: failed to close $path: ${std.text.show(e)}")
+    }
+    if write_res is .Err(e) {
+        fail AppError { msg: "failed to write $path: ${std.text.show(e)}" }
+    }
+}
+
+priv fn run_cmd(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { AppError } {
+    let cmd = std.sys.Command {
+        program: program.clone(),
+        args: args.clone(),
+        cwd: "",
+        env: .None,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 30000000000,
+        raw_win_args: .None,
+    }
+    std.sys.Process.run_status(cmd) catch {
+        e => fail AppError { msg: "failed to spawn $program: ${std.text.show(e)}" }
+    }
+}
+
+priv fn require_ok(program: str, out: std.sys.Output) -> str fails { AppError } {
+    match out.status {
+        std.sys.Exit.Code { code } if code == 0 => out.stdout.clone()
+        std.sys.Exit.Code { code } => fail AppError { msg: "$program exited $code: ${out.stderr.trim()}" }
+        _ => fail AppError { msg: "$program terminated abnormally: ${out.stderr.trim()}" }
+    }
+}
+
+priv fn op_read(ref_str: str) -> str needs { std.sys.Process } fails { AppError } {
+    let out = run_cmd("op", ["read", ref_str.clone()])?
+    require_ok("op read", out)?.trim()
+}
+
+priv fn curl_json(req: HttpReq) -> str needs { std.sys.Process } fails { AppError } {
+    let args: Vec<str> = [
+        "-fsS",
+        "-b",
+        req.cookie_jar.clone(),
+        "-c",
+        req.cookie_jar.clone(),
+        "-X",
+        req.method.clone(),
+        "-H",
+        "Origin: ${req.base_url}",
+    ]
+    if req.body_file is .Some(bf) {
+        args.push("-H")
+        args.push("Content-Type: application/json")
+        args.push("--data-binary")
+        args.push("@$bf")
+    }
+    args.push("${req.base_url}${req.path}")
+    let out = run_cmd("curl", args)?
+    require_ok("curl ${req.method} ${req.path}", out)?
+}
+
+priv fn save_tokens_to_1password(
+    work_dir: str,
+    vault: str,
+    title: str,
+    minted: [TokenPair],
+) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { AppError } {
+    let probe = run_cmd("op", ["item", "get", title.clone(), "--vault", vault.clone(), "--format=json"])?
+    let existing_id: Option<str> = .None
+    let existing_json: Option<str> = .None
+    match probe.status {
+        std.sys.Exit.Code { code } if code == 0 => {
+            let doc = std.json.Value.parse(probe.stdout) catch {
+                e => fail AppError { msg: "invalid existing 1Password JSON: ${e.format()}" }
+            }
+            let id_v = doc.get("id") catch {
+                NotFound { .. } => fail AppError { msg: "existing 1Password item missing id" }
+            }
+            existing_id = id_v.as_str()
+            existing_json = .Some(probe.stdout)
+        }
+        _ => {}
+    }
+
+    let tmpl = build_op_template(title, existing_json, minted)?
+    let tmpl_path = std.path.join(work_dir, "op-template.json")
+    write_secret_file(tmpl_path, tmpl)?
+    defer {
+        std.sys.Fs.remove(tmpl_path) catch {
+            e => std.sys.Stdio.eprintln("kvm-sync: warning: failed to remove $tmpl_path: ${std.text.show(e)}")
+        }
+    }
+
+    if existing_id is .Some(id) {
+        let out = run_cmd("op", ["item", "edit", id, "--vault", vault.clone(), "--template", tmpl_path.clone()])?
+        let _ = require_ok("op item edit", out)?
+    } else {
+        let out = run_cmd("op", ["item", "create", "--vault", vault.clone(), "--template", tmpl_path.clone()])?
+        let _ = require_ok("op item create", out)?
+    }
+}
+
+priv fn export_env_file(
+    path: str,
+    vault: str,
+    item: str,
+    targets: [BladeSpec],
+) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    for i in 0..targets.len() {
+        let host = targets[i].name
+        let tok = op_read("op://$vault/$item/$host")?
+        out.push_str(host_env_var(host)?)
+        out.push_byte('=')
+        out.push_str(tok)
+        out.push_byte('\n')
+    }
+    let text = out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding env file" } }
+    write_secret_file(path, text)?
+}
+
+priv fn run_app() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { AppError, std.sys.IoError } {
+    let raw_args = std.os.args()
+    for i in 0..raw_args.len() {
+        if raw_args[i] == "-h" || raw_args[i] == "--help" {
+            std.sys.Stdio.write_out(std.bytes.of_str(usage()))?
+            return 0
+        }
+    }
+
+    let default_fleet = std.sys.Env.var("KVM_FLEET_FILE") ?? ""
+    let opts = parse_args(raw_args, default_fleet)?
+    if opts.fleet_file.is_empty() {
+        fail AppError { msg: "KVM_FLEET_FILE is not set (run via `nix run .#kvm-sync` or pass --fleet-file)" }
+    }
+
+    let raw_fleet = std.sys.Fs.read_text(opts.fleet_file) catch {
+        std.sys.IoError { .. } => fail AppError { msg: "failed to read fleet config ${opts.fleet_file}" }
+        std.Malformed { .. } => fail AppError { msg: "fleet config ${opts.fleet_file} is not valid UTF-8" }
+    }
+    let config = parse_fleet_config(raw_fleet)?
+
+    let targets: Vec<BladeSpec> = []
+    if opts.hosts.is_empty() {
+        for i in 0..config.blades.len() {
+            targets.push(config.blades[i].clone())
+        }
+    } else {
+        for i in 0..opts.hosts.len() {
+            let want = opts.hosts[i]
+            let matched = for j in 0..config.blades.len() {
+                if config.blades[j].name == want {
+                    targets.push(config.blades[j].clone())
+                    break true
+                }
+            } else {
+                false
+            }
+            if !matched {
+                fail AppError { msg: "unknown KVM host: $want" }
+            }
+        }
+    }
+
+    if opts.export_env is .Some(env_path) {
+        if !opts.apply && !opts.mint_tokens && !opts.rotate_tokens {
+            export_env_file(env_path, opts.token_vault, opts.token_item, targets)?
+            std.sys.Stdio.write_out(
+                std.bytes.of_str("Wrote ${targets.len()} token(s) to $env_path (mode 0600)\n")
+            )?
+            return 0
+        }
+    }
+
+    let shm = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/dev/shm"
+    let pid = std.sys.Process.pid()
+    let work_dir = std.path.join(shm, "kvm-sync-$pid")
+    std.sys.Fs.create_dir_mode(work_dir, 448) catch {
+        e => fail AppError { msg: "failed to create temp dir $work_dir: ${std.text.show(e)}" }
+    }
+    defer {
+        std.sys.Fs.remove_tree(work_dir) catch {
+            e => std.sys.Stdio.eprintln("kvm-sync: warning: failed to remove $work_dir: ${std.text.show(e)}")
+        }
+    }
+
+    let user = op_read("${opts.login_item}/username")?
+    let password = op_read("${opts.login_item}/password")?
+    let login_path = std.path.join(work_dir, "login.json")
+    write_secret_file(login_path, encode_login_payload(user, password)?)?
+
+    let minted: Vec<TokenPair> = []
+    let had_drift = false
+
+    for i in 0..targets.len() {
+        let blade = targets[i].clone()
+        let cookies = std.path.join(work_dir, "${blade.name}.cookies")
+        write_secret_file(cookies, "")?
+
+        let _ = curl_json(
+            HttpReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/auth/login",
+                method: "POST",
+                body_file: .Some(login_path.clone()),
+            }
+        )?
+        let sys_raw = curl_json(
+            HttpReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/system/info",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+        let set_raw = curl_json(
+            HttpReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/settings",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+        let tok_raw = curl_json(
+            HttpReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/auth/agent-token",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+
+        let sys_v = std.json.Value.parse(sys_raw) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let fw = opt_field(sys_v, "version").as_str() ?? "unknown"
+        let current = std.json.Value.parse(set_raw) catch {
+            e => fail AppError { msg: "[${blade.name}] invalid settings JSON: ${e.format()}" }
+        }
+        let tok_status = parse_token_status(tok_raw)?
+
+        std.sys.Stdio.write_out(
+            std.bytes.of_str(
+                "[${blade.name}] fw=$fw token={exists:${tok_status.exists}, input:${tok_status.input}, power:${tok_status.power}}\n"
+            )
+        )?
+
+        let drifts = diff_settings(blade.settings, current)
+        if !drifts.is_empty() {
+            had_drift = true
+            for d in 0..drifts.len() {
+                let dr = drifts[d].clone()
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  drift ${dr.key}: ${dr.current.encode()} -> ${dr.desired.encode()}\n")
+                )?
+            }
+            if opts.apply {
+                let patch_path = std.path.join(work_dir, "${blade.name}-patch.json")
+                write_secret_file(patch_path, encode_drift_patch(drifts)?)?
+                let _ = curl_json(
+                    HttpReq {
+                        cookie_jar: cookies.clone(),
+                        base_url: blade.url.clone(),
+                        path: "/api/v1/settings",
+                        method: "PUT",
+                        body_file: .Some(patch_path),
+                    }
+                )?
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  applied ${drifts.len()} setting(s)\n")
+                )?
+            }
+        } else {
+            std.sys.Stdio.write_out(std.bytes.of_str("  settings: in sync\n"))?
+        }
+
+        if opts.rotate_tokens || (opts.mint_tokens && !scopes_match(tok_status, config.scopes)) {
+            let req_path = std.path.join(work_dir, "${blade.name}-tokreq.json")
+            write_secret_file(req_path, encode_token_request(config.scopes))?
+            let resp_raw = curl_json(
+                HttpReq {
+                    cookie_jar: cookies.clone(),
+                    base_url: blade.url.clone(),
+                    path: "/api/v1/auth/agent-token",
+                    method: "POST",
+                    body_file: .Some(req_path),
+                }
+            )?
+            let resp_v = std.json.Value.parse(resp_raw) catch {
+                e => fail AppError { msg: "[${blade.name}] invalid token response: ${e.format()}" }
+            }
+            let tok_v = resp_v.get("token") catch {
+                NotFound { .. } => fail AppError { msg: "[${blade.name}] response missing token" }
+            }
+            let .Some(tok_str) = tok_v.as_str() else {
+                fail AppError { msg: "[${blade.name}] token field is not a string" }
+            }
+            minted.push(TokenPair { host: blade.name.clone(), token: tok_str })
+            std.sys.Stdio.write_out(
+                std.bytes.of_str(
+                    "  minted /mcp token (input=${config.scopes.input}, power=${config.scopes.power})\n"
+                )
+            )?
+        }
+    }
+
+    if !minted.is_empty() {
+        save_tokens_to_1password(work_dir, opts.token_vault, opts.token_item, minted)?
+        std.sys.Stdio.write_out(
+            std.bytes.of_str(
+                "Saved ${minted.len()} token(s) to op://${opts.token_vault}/${opts.token_item}/<host>\n"
+            )
+        )?
+    } else if had_drift && !opts.apply {
+        std.sys.Stdio.write_out(std.bytes.of_str("\nRun with --apply to push drifted settings.\n"))?
+    }
+
+    if opts.export_env is .Some(env_path) {
+        export_env_file(env_path, opts.token_vault, opts.token_item, targets)?
+        std.sys.Stdio.write_out(
+            std.bytes.of_str("Wrote ${targets.len()} token(s) to $env_path (mode 0600)\n")
+        )?
+    }
+
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_app() catch {
+            AppError { msg } => {
+                std.sys.Stdio.eprintln("kvm-sync: $msg")
+                1
+            }
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("kvm-sync: I/O error")
+                1
+            }
+        }
+    }
+}
