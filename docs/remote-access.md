@@ -42,21 +42,24 @@ peers and the LAN and never published to public Cloudflare DNS. Direct LAN
 addresses also answer as `<name>-kvm` and `<name>-kvm.lan.measlesbagel.dev`
 for break-glass access when seladonia is down.
 
-Fleet settings and per-blade `/mcp` agent tokens are managed declaratively from
-`services/kvm.nix` via `tools/kvm-sync` (written in Blood):
+Fleet settings, Pocket ID OIDC clients, and per-blade `/mcp` OAuth API resources
+are managed declaratively from `services/kvm.nix` via `tools/kvm-sync` (written
+in Blood):
 
 ```console
-nix run .#kvm-sync -- --apply --mint-tokens
+nix run .#kvm-sync -- --apply
 ```
 
-Credentials stay in the `private` 1Password vault (`op://private/espkvm` for
-console login, `op://private/espkvm-mcp-tokens/<host>` for scoped MCP Bearer
-tokens), never in `homelab`, so a compromised host cannot take over the KVM
-plane. MCP clients connect directly to each blade's native Streamable HTTP
-endpoint (`https://<host>.kvm.measlesbagel.dev/mcp`) using
-`Authorization: Bearer <token>`; `kvm-sync --export-env <path>` writes a
-mode-0600 `ESPKVM_TOKEN_<HOST>` file from 1Password for clients that read
-environment variables.
+Operator credentials stay in the `private` 1Password vault (`op://private/espkvm`
+for local break-glass console login and `op://private/pocket-id/api-key` for the
+Pocket ID admin API), never in `homelab`, so a compromised host cannot take over
+the KVM plane. MCP clients connect directly to each blade's native Streamable
+HTTP endpoint (`https://<host>.kvm.measlesbagel.dev/mcp`) and authenticate via
+OAuth 2.1 (RFC 9728 discovery + Pocket ID CIMD or a shared public PKCE client)
+with short-lived RS256 `at+jwt` tokens scoped to `kvm:read`, `kvm:input`, and
+`kvm:power` — no static per-blade tokens or env files required. Pass
+`--revoke-tokens` to clear any legacy static agent tokens from blades once OAuth
+is active, or `--skip-oidc` for settings-only syncs.
 
 ## One-time setup
 

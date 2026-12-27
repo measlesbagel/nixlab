@@ -367,7 +367,7 @@
               let
                 fleetFile = pkgs.writeText "kvm-fleet.json" (
                   builtins.toJSON {
-                    inherit (inputs.self.nixosConfigurations.seladonia.config.homelab.kvm) fleet tokenScopes;
+                    inherit (inputs.self.nixosConfigurations.seladonia.config.homelab.kvm) fleet oidc;
                   }
                 );
                 unwrapped = inputs.blood-nix.lib.${system}.buildBloodPackage {

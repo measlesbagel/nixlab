@@ -59,21 +59,69 @@ in
       };
       description = "Baseline ESP-KVM /api/v1/settings applied to every blade by kvm-sync.";
     };
-    tokenScopes = mkOption {
+    oidc = mkOption {
       type = types.submodule {
         options = {
-          input = mkOption {
+          enable = mkOption {
             type = types.bool;
             default = true;
+            description = "Offer browser OIDC sign-in on every blade.";
           };
-          power = mkOption {
+          mcp = mkOption {
             type = types.bool;
             default = true;
+            description = "Enable OAuth 2.1 Resource Server (RFC 9728 / RFC 9068) on /mcp.";
+          };
+          label = mkOption {
+            type = types.str;
+            default = "Pocket ID";
+            description = "Provider label shown on the ESP-KVM sign-in button.";
+          };
+          issuer = mkOption {
+            type = types.str;
+            default = "https://id.${domain}";
+            description = "OIDC issuer URL.";
+          };
+          ownerGroup = mkOption {
+            type = types.str;
+            default = "nixlab-admins";
+            description = "Pocket ID group mapped to ESP-KVM owner access.";
+          };
+          viewerGroup = mkOption {
+            type = types.str;
+            default = "";
+            description = "Optional Pocket ID group mapped to ESP-KVM view-only access.";
+          };
+          allowCimd = mkOption {
+            type = types.bool;
+            default = true;
+            description = "Allow CIMD MCP clients on every blade's Pocket ID API resource.";
+          };
+          mcpScopes = mkOption {
+            type = types.listOf (
+              types.enum [
+                "kvm:read"
+                "kvm:input"
+                "kvm:power"
+              ]
+            );
+            default = [
+              "kvm:read"
+              "kvm:input"
+              "kvm:power"
+            ];
+            description = "OAuth scopes granted to CIMD and mcpClients on each blade's /mcp API.";
+          };
+          mcpClients = mkOption {
+            type = types.listOf types.str;
+            # Public PKCE client ID for T3 Code (non-secret); matched by ID or name.
+            default = [ "3b0d5808-b808-4713-9145-3226b82c0ab7" ];
+            description = "Additional Pocket ID OIDC client IDs or names granted user-delegated access to every blade's /mcp API.";
           };
         };
       };
       default = { };
-      description = "Scopes requested when kvm-sync mints per-blade MCP agent tokens.";
+      description = "Declarative Pocket ID OIDC and MCP OAuth configuration reconciled by kvm-sync.";
     };
     fleet = mkOption {
       type = types.attrsOf types.anything;
@@ -81,6 +129,8 @@ in
       default = lib.mapAttrs (name: node: {
         url = "https://${name}.${kvm.domain}";
         mcpUrl = "https://${name}.${kvm.domain}/mcp";
+        callbackUrl = "https://${name}.${kvm.domain}/api/v1/auth/oidc/callback";
+        defaultClientId = "espkvm-${name}";
         settings =
           kvm.settings
           // {
@@ -90,7 +140,7 @@ in
             pwr_wol_mac = node.mac;
           };
       }) kvmNodes;
-      description = "Per-host KVM URLs and resolved declarative settings consumed by kvm-sync and kvm-mcp.";
+      description = "Per-host KVM URLs and resolved declarative settings consumed by kvm-sync.";
     };
   };
 
