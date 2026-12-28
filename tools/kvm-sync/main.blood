@@ -1,0 +1,1393 @@
+namespace kvm_sync
+
+pub struct AppError {
+    pub msg: str
+}
+
+pub struct Options {
+    pub apply: bool
+    pub skip_oidc: bool
+    pub revoke_tokens: bool
+    pub login_item: str
+    pub pocket_id_key: str
+    pub fleet_file: str
+    pub hosts: Vec<str>
+}
+
+pub struct OidcSpec {
+    pub enable: bool
+    pub mcp: bool
+    pub label: str
+    pub issuer: str
+    pub owner_group: str
+    pub viewer_group: str
+    pub allow_cimd: bool
+    pub mcp_scopes: Vec<str>
+    pub mcp_clients: Vec<str>
+}
+
+pub struct BladeSpec {
+    pub name: str
+    pub url: str
+    pub mcp_url: str
+    pub callback_url: str
+    pub default_client_id: str
+    pub settings: std.json.Value
+}
+
+pub struct FleetConfig {
+    pub blades: Vec<BladeSpec>
+    pub oidc: OidcSpec
+}
+
+pub struct Drift {
+    pub key: str
+    pub current: std.json.Value
+    pub desired: std.json.Value
+}
+
+@derive(Copy)
+pub struct TokenStatus {
+    pub exists: bool
+    pub input: bool
+    pub power: bool
+}
+
+pub struct BladeOidcDesired {
+    pub enabled: bool
+    pub mcp: bool
+    pub label: str
+    pub issuer: str
+    pub client_id: str
+    pub origin: str
+    pub owner_group: str
+    pub viewer_group: str
+}
+
+priv struct HttpResp {
+    status: str
+    body: str
+}
+
+priv struct KvmReq {
+    cookie_jar: str
+    base_url: str
+    path: str
+    method: str
+    body_file: Option<str>
+}
+
+priv struct PocketReq {
+    issuer: str
+    hdr_file: str
+    path: str
+    method: str
+    body_file: Option<str>
+}
+
+pub struct PocketClientResult {
+    pub client_id: str
+    pub drifted: bool
+}
+
+pub fn usage() -> str {
+    "usage: kvm-sync [--apply] [--skip-oidc] [--revoke-tokens] [--login-item REF] [--pocket-id-key REF] [--fleet-file PATH] [host ...]\n"
+}
+
+pub fn parse_args(args: [str], default_fleet_file: str) -> Options fails { AppError } {
+    let apply = false
+    let skip_oidc = false
+    let revoke_tokens = false
+    let login_item = "op://private/espkvm"
+    let pocket_id_key = "op://private/pocket-id/api-key"
+    let fleet_file = default_fleet_file.clone()
+    let hosts: Vec<str> = []
+
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        if arg == "--apply" {
+            apply = true
+            i += 1
+        } else if arg == "--skip-oidc" {
+            skip_oidc = true
+            i += 1
+        } else if arg == "--revoke-tokens" {
+            revoke_tokens = true
+            i += 1
+        } else if arg == "--login-item" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--login-item requires a value" }
+            }
+            login_item = args[i + 1].clone()
+            i += 2
+        } else if arg == "--pocket-id-key" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--pocket-id-key requires a value" }
+            }
+            pocket_id_key = args[i + 1].clone()
+            i += 2
+        } else if arg == "--fleet-file" {
+            if i + 1 >= args.len() {
+                fail AppError { msg: "--fleet-file requires a path" }
+            }
+            fleet_file = args[i + 1].clone()
+            i += 2
+        } else if arg.starts_with("-") {
+            fail AppError { msg: "unknown flag: $arg" }
+        } else {
+            hosts.push(arg.clone())
+            i += 1
+        }
+    }
+
+    Options {
+        apply: apply,
+        skip_oidc: skip_oidc,
+        revoke_tokens: revoke_tokens,
+        login_item: login_item,
+        pocket_id_key: pocket_id_key,
+        fleet_file: fleet_file,
+        hosts: hosts,
+    }
+}
+
+priv fn opt_field(obj: std.json.Value, key: str) -> std.json.Value {
+    obj.get(key) catch { NotFound { .. } => std.json.Value.Null }
+}
+
+priv fn req_str(obj: std.json.Value, key: str, ctx: str) -> str fails { AppError } {
+    let v = obj.get(key) catch {
+        NotFound { .. } => fail AppError { msg: "$ctx missing $key" }
+    }
+    let .Some(s) = v.as_str() else {
+        fail AppError { msg: "$ctx $key must be string" }
+    }
+    s
+}
+
+priv fn parse_str_list(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                if items[i].as_str() is .Some(s) {
+                    out.push(s)
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn parse_fleet_config(raw: str) -> FleetConfig fails { AppError } {
+    let doc = std.json.Value.parse(raw) catch {
+        e => fail AppError { msg: "invalid fleet JSON: ${e.format()}" }
+    }
+    let oidc_val = doc.get("oidc") catch {
+        NotFound { .. } => fail AppError { msg: "fleet JSON missing oidc" }
+    }
+    let oidc = OidcSpec {
+        enable: opt_field(oidc_val, "enable").as_bool() ?? false,
+        mcp: opt_field(oidc_val, "mcp").as_bool() ?? false,
+        label: opt_field(oidc_val, "label").as_str() ?? "Pocket ID",
+        issuer: opt_field(oidc_val, "issuer").as_str() ?? "",
+        owner_group: opt_field(oidc_val, "ownerGroup").as_str() ?? "",
+        viewer_group: opt_field(oidc_val, "viewerGroup").as_str() ?? "",
+        allow_cimd: opt_field(oidc_val, "allowCimd").as_bool() ?? true,
+        mcp_scopes: parse_str_list(opt_field(oidc_val, "mcpScopes")),
+        mcp_clients: parse_str_list(opt_field(oidc_val, "mcpClients")),
+    }
+
+    let fleet_val = doc.get("fleet") catch {
+        NotFound { .. } => fail AppError { msg: "fleet JSON missing fleet" }
+    }
+    let blades: Vec<BladeSpec> = []
+    match fleet_val {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let name = keys[i].clone()
+                let entry = values[i].clone()
+                let url = req_str(entry, "url", "blade $name")?
+                let mcp_url = opt_field(entry, "mcpUrl").as_str() ?? "$url/mcp"
+                let callback_url =
+                    opt_field(entry, "callbackUrl").as_str() ?? "$url/api/v1/auth/oidc/callback"
+                let default_client_id =
+                    opt_field(entry, "defaultClientId").as_str() ?? "espkvm-$name"
+                let settings = entry.get("settings") catch {
+                    NotFound { .. } => fail AppError { msg: "blade $name missing settings" }
+                }
+                blades.push(
+                    BladeSpec {
+                        name: name,
+                        url: url,
+                        mcp_url: mcp_url,
+                        callback_url: callback_url,
+                        default_client_id: default_client_id,
+                        settings: settings,
+                    }
+                )
+            }
+        }
+        _ => fail AppError { msg: "fleet must be a JSON object" }
+    }
+    FleetConfig { blades: blades, oidc: oidc }
+}
+
+pub fn diff_settings(desired: std.json.Value, current: std.json.Value) -> Vec<Drift> {
+    let out: Vec<Drift> = []
+    match desired {
+        std.json.Value.Object { keys, values } => {
+            for i in 0..keys.len() {
+                let key = keys[i].clone()
+                let want = values[i].clone()
+                let got = opt_field(current, key)
+                if got != want {
+                    out.push(Drift { key: key, current: got, desired: want })
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn encode_drift_patch(drifts: [Drift]) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    for i in 0..drifts.len() {
+        if i > 0 {
+            out.push_byte(',')
+        }
+        std.json.push_str(mut out, drifts[i].key)
+        out.push_byte(':')
+        out.push_str(drifts[i].desired.encode())
+    }
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding settings patch" } }
+}
+
+pub fn parse_token_status(raw: str) -> TokenStatus fails { AppError } {
+    let v = std.json.Value.parse(raw) catch {
+        e => fail AppError { msg: "invalid agent-token response: ${e.format()}" }
+    }
+    TokenStatus {
+        exists: opt_field(v, "exists").as_bool() ?? false,
+        input: opt_field(v, "input").as_bool() ?? false,
+        power: opt_field(v, "power").as_bool() ?? false,
+    }
+}
+
+pub fn encode_login_payload(user: str, password: str) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"user\":")
+    std.json.push_str(mut out, user)
+    out.push_str(",\"password\":")
+    std.json.push_str(mut out, password)
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding login payload" } }
+}
+
+priv fn push_bool(mut out: std.bytes.Bytes, b: bool) {
+    if b {
+        out.push_str("true")
+    } else {
+        out.push_str("false")
+    }
+}
+
+priv fn push_str_array(mut out: std.bytes.Bytes, items: [str]) {
+    out.push_byte('[')
+    for i in 0..items.len() {
+        if i > 0 {
+            out.push_byte(',')
+        }
+        std.json.push_str(mut out, items[i])
+    }
+    out.push_byte(']')
+}
+
+pub fn oidc_config_matches(current_cfg: std.json.Value, want: BladeOidcDesired) -> bool {
+    match current_cfg {
+        std.json.Value.Object { .. } => {
+            let enabled = opt_field(current_cfg, "enabled").as_bool() ?? false
+            let mcp = opt_field(current_cfg, "mcp").as_bool() ?? false
+            let label = opt_field(current_cfg, "label").as_str() ?? ""
+            let issuer = opt_field(current_cfg, "issuer").as_str() ?? ""
+            let client_id = opt_field(current_cfg, "clientId").as_str() ?? ""
+            let origin = opt_field(current_cfg, "origin").as_str() ?? ""
+            let owner_group = opt_field(current_cfg, "ownerGroup").as_str() ?? ""
+            let viewer_group = opt_field(current_cfg, "viewerGroup").as_str() ?? ""
+            enabled == want.enabled
+                && mcp == want.mcp
+                && label == want.label
+                && issuer == want.issuer
+                && client_id == want.client_id
+                && origin == want.origin
+                && owner_group == want.owner_group
+                && viewer_group == want.viewer_group
+        }
+        _ => false
+    }
+}
+
+pub fn encode_oidc_put_payload(password: str, want: BladeOidcDesired) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"current\":")
+    std.json.push_str(mut out, password)
+    out.push_str(",\"config\":{\"enabled\":")
+    push_bool(mut out, want.enabled)
+    out.push_str(",\"mcp\":")
+    push_bool(mut out, want.mcp)
+    out.push_str(",\"label\":")
+    std.json.push_str(mut out, want.label)
+    out.push_str(",\"issuer\":")
+    std.json.push_str(mut out, want.issuer)
+    out.push_str(",\"clientId\":")
+    std.json.push_str(mut out, want.client_id)
+    out.push_str(",\"origin\":")
+    std.json.push_str(mut out, want.origin)
+    out.push_str(",\"ownerGroup\":")
+    std.json.push_str(mut out, want.owner_group)
+    out.push_str(",\"viewerGroup\":")
+    std.json.push_str(mut out, want.viewer_group)
+    out.push_str("}}")
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding OIDC payload" } }
+}
+
+priv fn vec_contains(items: [str], needle: str) -> bool {
+    for i in 0..items.len() {
+        if items[i] == needle {
+            return true
+        }
+    }
+    false
+}
+
+priv fn sets_equal(a: [str], b: [str]) -> bool {
+    let sa: Set<str> = Set.new()
+    for i in 0..a.len() {
+        sa.insert(a[i].clone())
+    }
+    let sb: Set<str> = Set.new()
+    for i in 0..b.len() {
+        sb.insert(b[i].clone())
+    }
+    if sa.len() != sb.len() {
+        return false
+    }
+    for i in 0..a.len() {
+        if !sb.contains(a[i]) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn find_group_id_by_name(groups_doc: std.json.Value, name: str) -> Option<str> {
+    let data = opt_field(groups_doc, "data")
+    match data {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let g = items[i].clone()
+                if (opt_field(g, "name").as_str() ?? "") == name {
+                    return opt_field(g, "id").as_str()
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn find_client_by_id_or_name(clients_doc: std.json.Value, want: str) -> Option<std.json.Value> {
+    let data = opt_field(clients_doc, "data")
+    match data {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let c = items[i].clone()
+                let id = opt_field(c, "id").as_str() ?? ""
+                let name = opt_field(c, "name").as_str() ?? ""
+                if id == want || name == want {
+                    return .Some(c)
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn find_client_for_blade(
+    clients_doc: std.json.Value,
+    default_id: str,
+    callback_url: str,
+) -> Option<std.json.Value> {
+    let data = opt_field(clients_doc, "data")
+    match data {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let c = items[i].clone()
+                if (opt_field(c, "id").as_str() ?? "") == default_id {
+                    return .Some(c)
+                }
+            }
+            for i in 0..items.len() {
+                let c = items[i].clone()
+                let cbs = parse_str_list(opt_field(c, "callbackURLs"))
+                if vec_contains(cbs, callback_url) {
+                    return .Some(c)
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn client_needs_update(client: std.json.Value, callback_url: str) -> bool {
+    let cbs = parse_str_list(opt_field(client, "callbackURLs"))
+    let is_public = opt_field(client, "isPublic").as_bool() ?? false
+    let pkce = opt_field(client, "pkceEnabled").as_bool() ?? false
+    let restricted = opt_field(client, "isGroupRestricted").as_bool() ?? false
+    let alg = opt_field(client, "tokenSigningAlg").as_str() ?? ""
+    let alg_ok = alg.is_empty() || alg == "RS256"
+    !vec_contains(cbs, callback_url) || !is_public || !pkce || !restricted || !alg_ok
+}
+
+pub fn client_group_ids(client: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match opt_field(client, "allowedUserGroups") {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                if opt_field(items[i].clone(), "id").as_str() is .Some(id) {
+                    out.push(id)
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn encode_client_payload(
+    id: Option<str>,
+    name: str,
+    callbacks: [str],
+    launch_url: str,
+) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    if id is .Some(cid) {
+        out.push_str("\"id\":")
+        std.json.push_str(mut out, cid)
+        out.push_byte(',')
+    }
+    out.push_str("\"name\":")
+    std.json.push_str(mut out, name)
+    out.push_str(",\"callbackURLs\":")
+    push_str_array(mut out, callbacks)
+    out.push_str(",\"launchURL\":")
+    std.json.push_str(mut out, launch_url)
+    out.push_str(",\"isPublic\":true,\"pkceEnabled\":true,\"isGroupRestricted\":true,\"tokenSigningAlg\":\"RS256\"}")
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding Pocket ID client" } }
+}
+
+pub fn encode_allowed_groups_payload(group_ids: [str]) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"userGroupIds\":")
+    push_str_array(mut out, group_ids)
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding allowed groups" } }
+}
+
+pub fn find_api_by_resource(apis_doc: std.json.Value, resource: str) -> Option<std.json.Value> {
+    let data = opt_field(apis_doc, "data")
+    match data {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let a = items[i].clone()
+                if (opt_field(a, "resource").as_str() ?? "") == resource {
+                    return .Some(a)
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+pub fn api_has_all_kvm_permissions(api: std.json.Value) -> bool {
+    let keys: Vec<str> = []
+    match opt_field(api, "permissions") {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                if opt_field(items[i].clone(), "key").as_str() is .Some(k) {
+                    keys.push(k)
+                }
+            }
+        }
+        _ => {}
+    }
+    vec_contains(keys, "kvm:read") && vec_contains(keys, "kvm:input") && vec_contains(keys, "kvm:power")
+}
+
+pub fn permission_ids_for_scopes(api: std.json.Value, scopes: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    match opt_field(api, "permissions") {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let p = items[i].clone()
+                let k = opt_field(p, "key").as_str() ?? ""
+                if vec_contains(scopes, k) {
+                    if opt_field(p, "id").as_str() is .Some(pid) {
+                        out.push(pid)
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn api_cimd_permission_ids(api: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match opt_field(api, "permissions") {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let p = items[i].clone()
+                if opt_field(p, "allowedForCimdClients").as_bool() ?? false {
+                    if opt_field(p, "id").as_str() is .Some(pid) {
+                        out.push(pid)
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub fn encode_api_create_payload(name: str, resource: str) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"name\":")
+    std.json.push_str(mut out, name)
+    out.push_str(",\"resource\":")
+    std.json.push_str(mut out, resource)
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding Pocket ID API" } }
+}
+
+pub fn encode_api_permissions_payload() -> str {
+    "{\"permissions\":[{\"key\":\"kvm:read\",\"name\":\"Read screen\",\"description\":\"Read screen text, screenshots, status and virtual media list\",\"icon\":\"\"},{\"key\":\"kvm:input\",\"name\":\"Keyboard and pointer\",\"description\":\"Send keyboard, pointer, profile and virtual media actions\",\"icon\":\"\"},{\"key\":\"kvm:power\",\"name\":\"Power control\",\"description\":\"Power, reset and Wake-on-LAN actions\",\"icon\":\"\"}]}"
+}
+
+pub fn encode_cimd_access_payload(enabled: bool, perm_ids: [str]) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"enabled\":")
+    push_bool(mut out, enabled)
+    out.push_str(",\"permissionIds\":")
+    push_str_array(mut out, perm_ids)
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding CIMD access" } }
+}
+
+pub fn encode_client_grant_payload(
+    user_perm_ids: [str],
+    client_access: bool,
+    client_perm_ids: [str],
+) -> str fails { AppError } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"userDelegatedAccess\":true,\"clientAccess\":")
+    push_bool(mut out, client_access)
+    out.push_str(",\"userDelegatedPermissionIds\":")
+    push_str_array(mut out, user_perm_ids)
+    out.push_str(",\"clientPermissionIds\":")
+    push_str_array(mut out, client_perm_ids)
+    out.push_byte('}')
+    out.to_str() catch { std.Malformed { .. } => fail AppError { msg: "UTF-8 error encoding client grant" } }
+}
+
+pub fn split_http_output(raw: str) -> HttpResp fails { AppError } {
+    let n = raw.len()
+    let pos: u64 = n
+    let found = false
+    let i: u64 = n
+    while i > 0 {
+        i -= 1
+        if raw.byte(i) == '\n' {
+            pos = i
+            found = true
+            break
+        }
+    }
+    if !found {
+        fail AppError { msg: "unexpected curl output without HTTP status line" }
+    }
+    let body = raw[0..pos].clone()
+    let status = raw[pos + 1..n].trim().clone()
+    HttpResp { status: status, body: body }
+}
+
+priv fn write_secret_file(path: str, content: str) needs { std.sys.Fs, std.sys.Stdio } fails { AppError } {
+    let os_path = std.path.OsPath.from_str(path)
+    let fd = std.sys.Fs.open_mode_os(os_path, std.sys.OpenHow.ReadWriteCreateTrunc, 384) catch {
+        e => fail AppError { msg: "failed to create $path: ${std.text.show(e)}" }
+    }
+    let write_res = try {
+        std.sys.Fs.write_all(fd, std.bytes.of_str(content))?
+    }
+    std.sys.Fs.close(move fd) catch {
+        e => std.sys.Stdio.eprintln("kvm-sync: warning: failed to close $path: ${std.text.show(e)}")
+    }
+    if write_res is .Err(e) {
+        fail AppError { msg: "failed to write $path: ${std.text.show(e)}" }
+    }
+}
+
+priv fn run_cmd(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { AppError } {
+    let cmd = std.sys.Command {
+        program: program.clone(),
+        args: args.clone(),
+        cwd: "",
+        env: .None,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 30000000000,
+        raw_win_args: .None,
+    }
+    std.sys.Process.run_status(cmd) catch {
+        e => fail AppError { msg: "failed to spawn $program: ${std.text.show(e)}" }
+    }
+}
+
+priv fn require_ok(program: str, out: std.sys.Output) -> str fails { AppError } {
+    match out.status {
+        std.sys.Exit.Code { code } if code == 0 => out.stdout.clone()
+        std.sys.Exit.Code { code } => fail AppError { msg: "$program exited $code: ${out.stderr.trim()}" }
+        _ => fail AppError { msg: "$program terminated abnormally: ${out.stderr.trim()}" }
+    }
+}
+
+priv fn op_read(ref_str: str) -> str needs { std.sys.Process } fails { AppError } {
+    let out = run_cmd("op", ["read", ref_str.clone()])?
+    require_ok("op read", out)?.trim()
+}
+
+priv fn kvm_curl_raw(req: KvmReq) -> HttpResp needs { std.sys.Process } fails { AppError } {
+    let args: Vec<str> = [
+        "-sS",
+        "-w",
+        "\n%{http_code}",
+        "-b",
+        req.cookie_jar.clone(),
+        "-c",
+        req.cookie_jar.clone(),
+        "-X",
+        req.method.clone(),
+        "-H",
+        "Origin: ${req.base_url}",
+    ]
+    if req.body_file is .Some(bf) {
+        args.push("-H")
+        args.push("Content-Type: application/json")
+        args.push("--data-binary")
+        args.push("@$bf")
+    }
+    args.push("${req.base_url}${req.path}")
+    let out = run_cmd("curl", args)?
+    let raw = require_ok("curl ${req.method} ${req.path}", out)?
+    split_http_output(raw)?
+}
+
+priv fn kvm_curl(req: KvmReq) -> str needs { std.sys.Process } fails { AppError } {
+    let resp = kvm_curl_raw(req)?
+    if !resp.status.starts_with("2") {
+        fail AppError { msg: "${req.method} ${req.base_url}${req.path} returned HTTP ${resp.status}: ${resp.body.trim()}" }
+    }
+    resp.body
+}
+
+priv fn pocket_curl(req: PocketReq) -> str needs { std.sys.Process } fails { AppError } {
+    let args: Vec<str> = [
+        "-sS",
+        "-w",
+        "\n%{http_code}",
+        "-X",
+        req.method.clone(),
+        "-H",
+        "@${req.hdr_file}",
+    ]
+    if req.body_file is .Some(bf) {
+        args.push("-H")
+        args.push("Content-Type: application/json")
+        args.push("--data-binary")
+        args.push("@$bf")
+    }
+    args.push("${req.issuer}${req.path}")
+    let out = run_cmd("curl", args)?
+    let raw = require_ok("curl ${req.method} ${req.path}", out)?
+    let resp = split_http_output(raw)?
+    if !resp.status.starts_with("2") {
+        fail AppError { msg: "Pocket ID ${req.method} ${req.path} returned HTTP ${resp.status}: ${resp.body.trim()}" }
+    }
+    resp.body
+}
+
+priv fn parse_json_or_fail(raw: str, ctx: str) -> std.json.Value fails { AppError } {
+    std.json.Value.parse(raw) catch {
+        e => fail AppError { msg: "$ctx invalid JSON: ${e.format()}" }
+    }
+}
+
+priv fn reconcile_pocket_client(
+    work_dir: str,
+    hdr_file: str,
+    oidc: OidcSpec,
+    blade: BladeSpec,
+    clients_doc: std.json.Value,
+    group_ids: [str],
+    apply: bool,
+) -> PocketClientResult needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { AppError, std.sys.IoError } {
+    let drifted = false
+    let existing = find_client_for_blade(clients_doc, blade.default_client_id, blade.callback_url)
+    let client_id = blade.default_client_id.clone()
+
+    if existing is .Some(c) {
+        client_id = req_str(c, "id", "Pocket ID client")?
+        if client_needs_update(c, blade.callback_url) {
+            drifted = true
+            std.sys.Stdio.write_out(
+                std.bytes.of_str("  pocket-id client $client_id: drift in public/PKCE/RS256/callbacks\n")
+            )?
+            if apply {
+                let cbs = parse_str_list(opt_field(c, "callbackURLs"))
+                if !vec_contains(cbs, blade.callback_url) {
+                    cbs.push(blade.callback_url.clone())
+                }
+                let cname = opt_field(c, "name").as_str() ?? "ESP-KVM (${blade.name})"
+                let p = std.path.join(work_dir, "${blade.name}-pid-client.json")
+                write_secret_file(p, encode_client_payload(.None, cname, cbs, blade.url)?)?
+                let _ = pocket_curl(
+                    PocketReq {
+                        issuer: oidc.issuer.clone(),
+                        hdr_file: hdr_file.clone(),
+                        path: "/api/admin/clients/$client_id",
+                        method: "PUT",
+                        body_file: .Some(p),
+                    }
+                )?
+                std.sys.Stdio.write_out(std.bytes.of_str("  pocket-id client $client_id: updated\n"))?
+            }
+        }
+        let cur_groups = client_group_ids(c)
+        if !sets_equal(cur_groups, group_ids) {
+            drifted = true
+            std.sys.Stdio.write_out(
+                std.bytes.of_str("  pocket-id client $client_id: drift in allowed user groups\n")
+            )?
+            if apply {
+                let p = std.path.join(work_dir, "${blade.name}-pid-groups.json")
+                write_secret_file(p, encode_allowed_groups_payload(group_ids)?)?
+                let _ = pocket_curl(
+                    PocketReq {
+                        issuer: oidc.issuer.clone(),
+                        hdr_file: hdr_file.clone(),
+                        path: "/api/admin/clients/$client_id/allowed-user-groups",
+                        method: "PUT",
+                        body_file: .Some(p),
+                    }
+                )?
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  pocket-id client $client_id: updated allowed groups\n")
+                )?
+            }
+        }
+    } else {
+        drifted = true
+        std.sys.Stdio.write_out(
+            std.bytes.of_str("  pocket-id client ${blade.default_client_id}: missing\n")
+        )?
+        if apply {
+            let p = std.path.join(work_dir, "${blade.name}-pid-client.json")
+            let cbs: Vec<str> = [blade.callback_url.clone()]
+            write_secret_file(
+                p,
+                encode_client_payload(
+                    .Some(blade.default_client_id.clone()),
+                    "ESP-KVM (${blade.name})",
+                    cbs,
+                    blade.url,
+                )?,
+            )?
+            let created_raw = pocket_curl(
+                PocketReq {
+                    issuer: oidc.issuer.clone(),
+                    hdr_file: hdr_file.clone(),
+                    path: "/api/admin/clients",
+                    method: "POST",
+                    body_file: .Some(p),
+                }
+            )?
+            let created = parse_json_or_fail(created_raw, "Pocket ID create client")?
+            client_id = req_str(created, "id", "created Pocket ID client")?
+
+            let gp = std.path.join(work_dir, "${blade.name}-pid-groups.json")
+            write_secret_file(gp, encode_allowed_groups_payload(group_ids)?)?
+            let _ = pocket_curl(
+                PocketReq {
+                    issuer: oidc.issuer.clone(),
+                    hdr_file: hdr_file.clone(),
+                    path: "/api/admin/clients/$client_id/allowed-user-groups",
+                    method: "PUT",
+                    body_file: .Some(gp),
+                }
+            )?
+            std.sys.Stdio.write_out(
+                std.bytes.of_str("  pocket-id client $client_id: created and restricted to groups\n")
+            )?
+        }
+    }
+
+    PocketClientResult { client_id: client_id, drifted: drifted }
+}
+
+priv fn find_api_client_grant(grants_doc: std.json.Value, client_id: str) -> Option<std.json.Value> {
+    match opt_field(grants_doc, "data") {
+        std.json.Value.List { items } => {
+            for i in 0..items.len() {
+                let row = items[i].clone()
+                let cid = opt_field(opt_field(row, "client"), "id").as_str() ?? ""
+                if cid == client_id {
+                    return .Some(row)
+                }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+priv fn reconcile_pocket_api(
+    work_dir: str,
+    hdr_file: str,
+    oidc: OidcSpec,
+    blade: BladeSpec,
+    apis_doc: std.json.Value,
+    mcp_client_ids: [str],
+    apply: bool,
+) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { AppError, std.sys.IoError } {
+    let drifted = false
+    let api_opt = find_api_by_resource(apis_doc, blade.mcp_url)
+    let api_val = std.json.Value.Null
+
+    if api_opt is .Some(a) {
+        api_val = a
+    } else {
+        drifted = true
+        std.sys.Stdio.write_out(
+            std.bytes.of_str("  pocket-id api ${blade.mcp_url}: missing\n")
+        )?
+        if !apply {
+            return true
+        }
+        let p = std.path.join(work_dir, "${blade.name}-pid-api.json")
+        write_secret_file(p, encode_api_create_payload("ESP-KVM MCP (${blade.name})", blade.mcp_url)?)?
+        let raw = pocket_curl(
+            PocketReq {
+                issuer: oidc.issuer.clone(),
+                hdr_file: hdr_file.clone(),
+                path: "/api/admin/apis",
+                method: "POST",
+                body_file: .Some(p),
+            }
+        )?
+        api_val = parse_json_or_fail(raw, "Pocket ID create API")?
+        std.sys.Stdio.write_out(std.bytes.of_str("  pocket-id api ${blade.mcp_url}: created\n"))?
+    }
+
+    let api_id = req_str(api_val, "id", "Pocket ID API")?
+    let alg = opt_field(api_val, "accessTokenSigningAlg").as_str() ?? ""
+    if !alg.is_empty() && alg != "RS256" {
+        drifted = true
+        std.sys.Stdio.write_out(
+            std.bytes.of_str("  pocket-id api ${blade.mcp_url}: signing alg $alg -> RS256\n")
+        )?
+        if apply {
+            let p = std.path.join(work_dir, "${blade.name}-pid-alg.json")
+            write_secret_file(p, "{\"accessTokenSigningAlg\":\"RS256\"}")?
+            let raw = pocket_curl(
+                PocketReq {
+                    issuer: oidc.issuer.clone(),
+                    hdr_file: hdr_file.clone(),
+                    path: "/api/admin/apis/$api_id",
+                    method: "PATCH",
+                    body_file: .Some(p),
+                }
+            )?
+            api_val = parse_json_or_fail(raw, "Pocket ID patch API")?
+        }
+    }
+
+    if !api_has_all_kvm_permissions(api_val) {
+        drifted = true
+        std.sys.Stdio.write_out(
+            std.bytes.of_str("  pocket-id api ${blade.mcp_url}: missing kvm:read/kvm:input/kvm:power permissions\n")
+        )?
+        if apply {
+            let p = std.path.join(work_dir, "${blade.name}-pid-perms.json")
+            write_secret_file(p, encode_api_permissions_payload())?
+            let raw = pocket_curl(
+                PocketReq {
+                    issuer: oidc.issuer.clone(),
+                    hdr_file: hdr_file.clone(),
+                    path: "/api/admin/apis/$api_id/permissions",
+                    method: "PUT",
+                    body_file: .Some(p),
+                }
+            )?
+            api_val = parse_json_or_fail(raw, "Pocket ID update permissions")?
+            std.sys.Stdio.write_out(
+                std.bytes.of_str("  pocket-id api ${blade.mcp_url}: synced permissions\n")
+            )?
+        }
+    }
+
+    let want_perm_ids = permission_ids_for_scopes(api_val, oidc.mcp_scopes)
+    if want_perm_ids.len() == oidc.mcp_scopes.len() {
+        let cur_cimd = opt_field(api_val, "allowCimdClients").as_bool() ?? false
+        let cur_cimd_ids = api_cimd_permission_ids(api_val)
+        let cimd_drifted =
+            cur_cimd != oidc.allow_cimd || (oidc.allow_cimd && !sets_equal(cur_cimd_ids, want_perm_ids))
+        if cimd_drifted {
+            drifted = true
+            std.sys.Stdio.write_out(
+                std.bytes.of_str("  pocket-id api ${blade.mcp_url}: CIMD access drift\n")
+            )?
+            if apply {
+                let p = std.path.join(work_dir, "${blade.name}-pid-cimd.json")
+                write_secret_file(p, encode_cimd_access_payload(oidc.allow_cimd, want_perm_ids)?)?
+                let _ = pocket_curl(
+                    PocketReq {
+                        issuer: oidc.issuer.clone(),
+                        hdr_file: hdr_file.clone(),
+                        path: "/api/admin/apis/$api_id/cimd-access",
+                        method: "PUT",
+                        body_file: .Some(p),
+                    }
+                )?
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  pocket-id api ${blade.mcp_url}: updated CIMD access\n")
+                )?
+            }
+        }
+
+        if !mcp_client_ids.is_empty() {
+            let grants_raw = pocket_curl(
+                PocketReq {
+                    issuer: oidc.issuer.clone(),
+                    hdr_file: hdr_file.clone(),
+                    path: "/api/admin/apis/$api_id/clients?pagination%5Blimit%5D=200",
+                    method: "GET",
+                    body_file: .None,
+                }
+            )?
+            let grants_doc = parse_json_or_fail(grants_raw, "Pocket ID API clients")?
+            for i in 0..mcp_client_ids.len() {
+                let cid = mcp_client_ids[i]
+                let grant_opt = find_api_client_grant(grants_doc, cid)
+                let needs_grant = true
+                let keep_client_access = false
+                let keep_client_perms: Vec<str> = []
+                if grant_opt is .Some(g) {
+                    let uda = opt_field(g, "userDelegatedAccess").as_bool() ?? false
+                    let cur_ids = parse_str_list(opt_field(g, "userDelegatedPermissionIds"))
+                    keep_client_access = opt_field(g, "clientAccess").as_bool() ?? false
+                    keep_client_perms = parse_str_list(opt_field(g, "clientPermissionIds"))
+                    if uda && sets_equal(cur_ids, want_perm_ids) {
+                        needs_grant = false
+                    }
+                }
+                if needs_grant {
+                    drifted = true
+                    std.sys.Stdio.write_out(
+                        std.bytes.of_str("  pocket-id api ${blade.mcp_url}: grant drift for client $cid\n")
+                    )?
+                    if apply {
+                        let p = std.path.join(work_dir, "${blade.name}-pid-grant-$i.json")
+                        write_secret_file(
+                            p,
+                            encode_client_grant_payload(
+                                want_perm_ids,
+                                keep_client_access,
+                                keep_client_perms,
+                            )?,
+                        )?
+                        let _ = pocket_curl(
+                            PocketReq {
+                                issuer: oidc.issuer.clone(),
+                                hdr_file: hdr_file.clone(),
+                                path: "/api/admin/apis/$api_id/clients/$cid",
+                                method: "PUT",
+                                body_file: .Some(p),
+                            }
+                        )?
+                        std.sys.Stdio.write_out(
+                            std.bytes.of_str("  pocket-id api ${blade.mcp_url}: updated grant for $cid\n")
+                        )?
+                    }
+                }
+            }
+        }
+    }
+
+    drifted
+}
+
+priv fn run_app() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { AppError, std.sys.IoError } {
+    let raw_args = std.os.args()
+    for i in 0..raw_args.len() {
+        if raw_args[i] == "-h" || raw_args[i] == "--help" {
+            std.sys.Stdio.write_out(std.bytes.of_str(usage()))?
+            return 0
+        }
+    }
+
+    let default_fleet = std.sys.Env.var("KVM_FLEET_FILE") ?? ""
+    let opts = parse_args(raw_args, default_fleet)?
+    if opts.fleet_file.is_empty() {
+        fail AppError { msg: "KVM_FLEET_FILE is not set (run via `nix run .#kvm-sync` or pass --fleet-file)" }
+    }
+
+    let raw_fleet = std.sys.Fs.read_text(opts.fleet_file) catch {
+        std.sys.IoError { .. } => fail AppError { msg: "failed to read fleet config ${opts.fleet_file}" }
+        std.Malformed { .. } => fail AppError { msg: "fleet config ${opts.fleet_file} is not valid UTF-8" }
+    }
+    let config = parse_fleet_config(raw_fleet)?
+
+    let targets: Vec<BladeSpec> = []
+    if opts.hosts.is_empty() {
+        for i in 0..config.blades.len() {
+            targets.push(config.blades[i].clone())
+        }
+    } else {
+        for i in 0..opts.hosts.len() {
+            let want = opts.hosts[i]
+            let matched = for j in 0..config.blades.len() {
+                if config.blades[j].name == want {
+                    targets.push(config.blades[j].clone())
+                    break true
+                }
+            } else {
+                false
+            }
+            if !matched {
+                fail AppError { msg: "unknown KVM host: $want" }
+            }
+        }
+    }
+
+    let shm = std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/dev/shm"
+    let pid = std.sys.Process.pid()
+    let work_dir = std.path.join(shm, "kvm-sync-$pid")
+    std.sys.Fs.create_dir_mode(work_dir, 448) catch {
+        e => fail AppError { msg: "failed to create temp dir $work_dir: ${std.text.show(e)}" }
+    }
+    defer {
+        std.sys.Fs.remove_tree(work_dir) catch {
+            e => std.sys.Stdio.eprintln("kvm-sync: warning: failed to remove $work_dir: ${std.text.show(e)}")
+        }
+    }
+
+    let user = op_read("${opts.login_item}/username")?
+    let password = op_read("${opts.login_item}/password")?
+    let login_path = std.path.join(work_dir, "login.json")
+    write_secret_file(login_path, encode_login_payload(user, password)?)?
+
+    let sync_oidc = !opts.skip_oidc && (config.oidc.enable || config.oidc.mcp)
+    let pid_hdr = std.path.join(work_dir, "pocket-id.hdr")
+    let clients_doc = std.json.Value.Null
+    let apis_doc = std.json.Value.Null
+    let group_ids: Vec<str> = []
+    let mcp_client_ids: Vec<str> = []
+
+    if sync_oidc {
+        if config.oidc.issuer.is_empty() {
+            fail AppError { msg: "homelab.kvm.oidc.issuer is empty" }
+        }
+        let pid_key = op_read(opts.pocket_id_key)?
+        write_secret_file(pid_hdr, "X-API-Key: $pid_key\n")?
+
+        let groups_raw = pocket_curl(
+            PocketReq {
+                issuer: config.oidc.issuer.clone(),
+                hdr_file: pid_hdr.clone(),
+                path: "/api/admin/user-groups?pagination%5Blimit%5D=200",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+        let groups_doc = parse_json_or_fail(groups_raw, "Pocket ID user groups")?
+        if !config.oidc.owner_group.is_empty() {
+            let .Some(gid) = find_group_id_by_name(groups_doc, config.oidc.owner_group) else {
+                fail AppError { msg: "Pocket ID group not found: ${config.oidc.owner_group}" }
+            }
+            group_ids.push(gid)
+        }
+        if !config.oidc.viewer_group.is_empty() {
+            let .Some(gid) = find_group_id_by_name(groups_doc, config.oidc.viewer_group) else {
+                fail AppError { msg: "Pocket ID group not found: ${config.oidc.viewer_group}" }
+            }
+            if !vec_contains(group_ids, gid) {
+                group_ids.push(gid)
+            }
+        }
+
+        let clients_raw = pocket_curl(
+            PocketReq {
+                issuer: config.oidc.issuer.clone(),
+                hdr_file: pid_hdr.clone(),
+                path: "/api/admin/clients?pagination%5Blimit%5D=200",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+        clients_doc = parse_json_or_fail(clients_raw, "Pocket ID clients")?
+
+        if config.oidc.mcp {
+            let apis_raw = pocket_curl(
+                PocketReq {
+                    issuer: config.oidc.issuer.clone(),
+                    hdr_file: pid_hdr.clone(),
+                    path: "/api/admin/apis?pagination%5Blimit%5D=200",
+                    method: "GET",
+                    body_file: .None,
+                }
+            )?
+            apis_doc = parse_json_or_fail(apis_raw, "Pocket ID APIs")?
+
+            for m in 0..config.oidc.mcp_clients.len() {
+                let want = config.oidc.mcp_clients[m]
+                if find_client_by_id_or_name(clients_doc, want) is .Some(mc) {
+                    if opt_field(mc, "id").as_str() is .Some(mcid) {
+                        mcp_client_ids.push(mcid)
+                    }
+                } else {
+                    std.sys.Stdio.eprintln(
+                        "kvm-sync: warning: mcpClients entry '$want' not found in Pocket ID"
+                    )
+                }
+            }
+        }
+    }
+
+    let had_drift = false
+
+    for i in 0..targets.len() {
+        let blade = targets[i].clone()
+        let cookies = std.path.join(work_dir, "${blade.name}.cookies")
+        write_secret_file(cookies, "")?
+
+        let _ = kvm_curl(
+            KvmReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/auth/login",
+                method: "POST",
+                body_file: .Some(login_path.clone()),
+            }
+        )?
+        let sys_raw = kvm_curl(
+            KvmReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/system/info",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+        let set_raw = kvm_curl(
+            KvmReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/settings",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+        let tok_raw = kvm_curl(
+            KvmReq {
+                cookie_jar: cookies.clone(),
+                base_url: blade.url.clone(),
+                path: "/api/v1/auth/agent-token",
+                method: "GET",
+                body_file: .None,
+            }
+        )?
+
+        let sys_v = std.json.Value.parse(sys_raw) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let fw = opt_field(sys_v, "version").as_str() ?? "unknown"
+        let current = parse_json_or_fail(set_raw, "[${blade.name}] settings")?
+        let tok_status = parse_token_status(tok_raw)?
+
+        std.sys.Stdio.write_out(
+            std.bytes.of_str(
+                "[${blade.name}] fw=$fw static_token=${tok_status.exists}\n"
+            )
+        )?
+
+        let drifts = diff_settings(blade.settings, current)
+        if !drifts.is_empty() {
+            had_drift = true
+            for d in 0..drifts.len() {
+                let dr = drifts[d].clone()
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  drift ${dr.key}: ${dr.current.encode()} -> ${dr.desired.encode()}\n")
+                )?
+            }
+            if opts.apply {
+                let patch_path = std.path.join(work_dir, "${blade.name}-patch.json")
+                write_secret_file(patch_path, encode_drift_patch(drifts)?)?
+                let _ = kvm_curl(
+                    KvmReq {
+                        cookie_jar: cookies.clone(),
+                        base_url: blade.url.clone(),
+                        path: "/api/v1/settings",
+                        method: "PUT",
+                        body_file: .Some(patch_path),
+                    }
+                )?
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  applied ${drifts.len()} setting(s)\n")
+                )?
+            }
+        } else {
+            std.sys.Stdio.write_out(std.bytes.of_str("  settings: in sync\n"))?
+        }
+
+        if sync_oidc {
+            let pid_client = reconcile_pocket_client(
+                work_dir,
+                pid_hdr,
+                config.oidc,
+                blade,
+                clients_doc,
+                group_ids,
+                opts.apply,
+            )?
+            if pid_client.drifted {
+                had_drift = true
+            }
+            if config.oidc.mcp {
+                if reconcile_pocket_api(
+                    work_dir,
+                    pid_hdr,
+                    config.oidc,
+                    blade,
+                    apis_doc,
+                    mcp_client_ids,
+                    opts.apply,
+                )? {
+                    had_drift = true
+                }
+            }
+
+            let oidc_resp = kvm_curl_raw(
+                KvmReq {
+                    cookie_jar: cookies.clone(),
+                    base_url: blade.url.clone(),
+                    path: "/api/v1/auth/oidc",
+                    method: "GET",
+                    body_file: .None,
+                }
+            )?
+            if oidc_resp.status == "404" {
+                std.sys.Stdio.write_out(
+                    std.bytes.of_str("  oidc: not supported on this firmware (HTTP 404)\n")
+                )?
+            } else if !oidc_resp.status.starts_with("2") {
+                fail AppError {
+                    msg: "[${blade.name}] GET /api/v1/auth/oidc returned HTTP ${oidc_resp.status}: ${oidc_resp.body.trim()}"
+                }
+            } else {
+                let oidc_cur_doc = parse_json_or_fail(oidc_resp.body, "[${blade.name}] oidc")?
+                let clock_ready = opt_field(oidc_cur_doc, "clockReady").as_bool() ?? false
+                if !clock_ready {
+                    std.sys.Stdio.write_out(
+                        std.bytes.of_str("  oidc: warning: clockReady=false (waiting for NTP)\n")
+                    )?
+                }
+                let want_oidc = BladeOidcDesired {
+                    enabled: config.oidc.enable,
+                    mcp: config.oidc.mcp,
+                    label: config.oidc.label.clone(),
+                    issuer: config.oidc.issuer.clone(),
+                    client_id: pid_client.client_id.clone(),
+                    origin: blade.url.clone(),
+                    owner_group: config.oidc.owner_group.clone(),
+                    viewer_group: config.oidc.viewer_group.clone(),
+                }
+                if oidc_config_matches(opt_field(oidc_cur_doc, "config"), want_oidc) {
+                    std.sys.Stdio.write_out(std.bytes.of_str("  oidc: in sync\n"))?
+                } else {
+                    had_drift = true
+                    std.sys.Stdio.write_out(
+                        std.bytes.of_str(
+                            "  oidc: drift (clientId=${want_oidc.client_id}, enabled=${want_oidc.enabled}, mcp=${want_oidc.mcp})\n"
+                        )
+                    )?
+                    if opts.apply {
+                        let oidc_path = std.path.join(work_dir, "${blade.name}-oidc.json")
+                        write_secret_file(oidc_path, encode_oidc_put_payload(password, want_oidc)?)?
+                        let _ = kvm_curl(
+                            KvmReq {
+                                cookie_jar: cookies.clone(),
+                                base_url: blade.url.clone(),
+                                path: "/api/v1/auth/oidc",
+                                method: "PUT",
+                                body_file: .Some(oidc_path),
+                            }
+                        )?
+                        std.sys.Stdio.write_out(std.bytes.of_str("  oidc: applied\n"))?
+                    }
+                }
+            }
+        }
+
+        if opts.revoke_tokens && tok_status.exists {
+            let _ = kvm_curl(
+                KvmReq {
+                    cookie_jar: cookies.clone(),
+                    base_url: blade.url.clone(),
+                    path: "/api/v1/auth/agent-token",
+                    method: "DELETE",
+                    body_file: .None,
+                }
+            )?
+            std.sys.Stdio.write_out(std.bytes.of_str("  revoked legacy static /mcp token\n"))?
+        }
+    }
+
+    if had_drift && !opts.apply {
+        std.sys.Stdio.write_out(std.bytes.of_str("\nRun with --apply to push drifted settings and OIDC config.\n"))?
+    }
+
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_app() catch {
+            AppError { msg } => {
+                std.sys.Stdio.eprintln("kvm-sync: $msg")
+                1
+            }
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("kvm-sync: I/O error")
+                1
+            }
+        }
+    }
+}

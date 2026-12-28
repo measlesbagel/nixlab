@@ -1,0 +1,5 @@
+Package {
+    name: "kvm_sync"
+    version: "0.1.0"
+    entry: "kvm_sync.main"
+}

@@ -35,6 +35,11 @@
     nixos-dgx-spark.url = "github:graham33/nixos-dgx-spark";
     nixos-dgx-spark.inputs.disko.follows = "disko";
     nixos-dgx-spark.inputs.flake-parts.follows = "flake-parts";
+
+    blood-nix = {
+      url = "github:grisetio/blood-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -358,6 +363,34 @@
 
             apps.deploy.program = lib.getExe config.packages.deploy;
 
+            packages.kvm-sync =
+              let
+                fleetFile = pkgs.writeText "kvm-fleet.json" (
+                  builtins.toJSON {
+                    inherit (inputs.self.nixosConfigurations.seladonia.config.homelab.kvm) fleet oidc;
+                  }
+                );
+                unwrapped = inputs.blood-nix.lib.${system}.buildBloodPackage {
+                  pname = "kvm-sync";
+                  version = "0.1.0";
+                  src = ./tools/kvm-sync;
+                  doCheck = true;
+                  doLint = true;
+                };
+              in
+              pkgs.symlinkJoin {
+                name = "kvm-sync";
+                paths = [ unwrapped ];
+                nativeBuildInputs = [ pkgs.makeWrapper ];
+                postBuild = ''
+                  wrapProgram $out/bin/kvm-sync \
+                    --set-default KVM_FLEET_FILE "${fleetFile}" \
+                    --prefix PATH : "${lib.makeBinPath [ pkgs.curl ]}"
+                '';
+                meta.mainProgram = "kvm-sync";
+              };
+            apps.kvm-sync.program = lib.getExe config.packages.kvm-sync;
+
             devShells.default = pkgs.mkShell {
               packages = [
                 pkgs.colmena
@@ -365,6 +398,9 @@
                 inputs.opnix.packages.${system}.default
                 pkgs._1password-cli
                 pkgs.restic
+                config.packages.provision
+                config.packages.deploy
+                config.packages.kvm-sync
               ];
             };
           };

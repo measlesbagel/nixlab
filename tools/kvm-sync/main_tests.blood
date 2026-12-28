@@ -1,0 +1,131 @@
+namespace kvm_sync
+
+test "parse_args handles flags and host subset" {
+    let opts = parse_args(
+        ["--apply", "--revoke-tokens", "--pocket-id-key", "op://private/pid/k", "seladonia", "albipes"],
+        "/tmp/f.json",
+    )?
+    assert opts.apply
+    assert !opts.skip_oidc
+    assert opts.revoke_tokens
+    assert opts.pocket_id_key == "op://private/pid/k"
+    assert opts.fleet_file == "/tmp/f.json"
+    assert opts.hosts.len() == 2
+    assert opts.hosts[0] == "seladonia"
+    assert opts.hosts[1] == "albipes"
+}
+
+test "parse_fleet_config reads oidc and blade specs" {
+    let raw = "{\"oidc\":{\"enable\":true,\"mcp\":true,\"label\":\"Pocket ID\",\"issuer\":\"https://id.example.dev\",\"ownerGroup\":\"nixlab-admins\",\"viewerGroup\":\"\",\"allowCimd\":true,\"mcpScopes\":[\"kvm:read\",\"kvm:input\"],\"mcpClients\":[\"client-t3\"]},\"fleet\":{\"albipes\":{\"url\":\"https://albipes.kvm.example.dev\",\"mcpUrl\":\"https://albipes.kvm.example.dev/mcp\",\"callbackUrl\":\"https://albipes.kvm.example.dev/api/v1/auth/oidc/callback\",\"defaultClientId\":\"espkvm-albipes\",\"settings\":{\"agent_api\":true}}}}"
+    let cfg = parse_fleet_config(raw)?
+    assert cfg.oidc.enable
+    assert cfg.oidc.mcp
+    assert cfg.oidc.issuer == "https://id.example.dev"
+    assert cfg.oidc.mcp_scopes.len() == 2
+    assert cfg.oidc.mcp_clients.len() == 1
+    assert cfg.blades.len() == 1
+    assert cfg.blades[0].default_client_id == "espkvm-albipes"
+    assert cfg.blades[0].mcp_url == "https://albipes.kvm.example.dev/mcp"
+}
+
+test "diff_settings detects only drifted keys and encodes valid JSON patch" {
+    let desired = std.json.Value.parse("{\"vid_codec\":1,\"agent_api\":true,\"pwr_wol_mac\":\"aa:bb:cc:dd:ee:ff\"}")?
+    let current = std.json.Value.parse("{\"vid_codec\":1,\"agent_api\":false,\"pwr_wol_mac\":\"\",\"extra\":99}")?
+    let drifts = diff_settings(desired, current)
+    assert drifts.len() == 2
+    assert drifts[0].key == "agent_api"
+    assert drifts[1].key == "pwr_wol_mac"
+
+    let patch_text = encode_drift_patch(drifts)?
+    let parsed = std.json.Value.parse(patch_text)?
+    let a = parsed.get("agent_api")?.as_bool() ?? false
+    let m = parsed.get("pwr_wol_mac")?.as_str() ?? ""
+    assert a
+    assert m == "aa:bb:cc:dd:ee:ff"
+}
+
+test "oidc_config_matches and encode_oidc_put_payload round-trip all fields" {
+    let want = BladeOidcDesired {
+        enabled: true,
+        mcp: true,
+        label: "Pocket ID",
+        issuer: "https://id.example.dev",
+        client_id: "espkvm-albipes",
+        origin: "https://albipes.kvm.example.dev",
+        owner_group: "nixlab-admins",
+        viewer_group: "",
+    }
+    let body = encode_oidc_put_payload("secret-pw", want)?
+    let doc = std.json.Value.parse(body)?
+    assert (doc.get("current")?.as_str() ?? "") == "secret-pw"
+    let cfg = doc.get("config")?
+    assert oidc_config_matches(cfg, want)
+
+    let drifted = std.json.Value.parse("{\"enabled\":true,\"mcp\":false,\"label\":\"Pocket ID\",\"issuer\":\"https://id.example.dev\",\"clientId\":\"espkvm-albipes\",\"origin\":\"https://albipes.kvm.example.dev\",\"ownerGroup\":\"nixlab-admins\",\"viewerGroup\":\"\"}")?
+    assert !oidc_config_matches(drifted, want)
+}
+
+test "pocket id client, group, and api lookup helpers match by id, callback, and resource" {
+    let groups = std.json.Value.parse("{\"data\":[{\"id\":\"g1\",\"name\":\"nixlab-admins\"}]}")?
+    assert (find_group_id_by_name(groups, "nixlab-admins") ?? "") == "g1"
+    assert find_group_id_by_name(groups, "other") is .None
+
+    let clients = std.json.Value.parse("{\"data\":[{\"id\":\"uuid-1\",\"name\":\"Albipes KVM\",\"callbackURLs\":[\"https://albipes.kvm.example.dev/api/v1/auth/oidc/callback\"],\"isPublic\":true,\"pkceEnabled\":true,\"isGroupRestricted\":true,\"tokenSigningAlg\":\"RS256\",\"allowedUserGroups\":[{\"id\":\"g1\",\"name\":\"nixlab-admins\"}]}]}")?
+    let matched = find_client_for_blade(
+        clients,
+        "espkvm-albipes",
+        "https://albipes.kvm.example.dev/api/v1/auth/oidc/callback",
+    )
+    assert matched is .Some(_)
+    if matched is .Some(c) {
+        assert !client_needs_update(c, "https://albipes.kvm.example.dev/api/v1/auth/oidc/callback")
+        assert client_group_ids(c).len() == 1
+    }
+
+    let apis = std.json.Value.parse("{\"data\":[{\"id\":\"a1\",\"resource\":\"https://albipes.kvm.example.dev/mcp\",\"allowCimdClients\":true,\"permissions\":[{\"id\":\"p1\",\"key\":\"kvm:read\",\"allowedForCimdClients\":true},{\"id\":\"p2\",\"key\":\"kvm:input\",\"allowedForCimdClients\":true},{\"id\":\"p3\",\"key\":\"kvm:power\",\"allowedForCimdClients\":false}]}]}")?
+    let api_opt = find_api_by_resource(apis, "https://albipes.kvm.example.dev/mcp")
+    assert api_opt is .Some(_)
+    if api_opt is .Some(a) {
+        assert api_has_all_kvm_permissions(a)
+        let ids = permission_ids_for_scopes(a, ["kvm:read", "kvm:power"])
+        assert ids.len() == 2
+        assert api_cimd_permission_ids(a).len() == 2
+    }
+}
+
+test "split_http_output separates body and trailing status code" {
+    let r = split_http_output("{\"ok\":true}\n200")?
+    assert r.status == "200"
+    assert r.body == "{\"ok\":true}"
+}
+
+test "pocket id payload encoders produce valid JSON with expected fields" {
+    let client_json = encode_client_payload(
+        .Some("espkvm-albipes"),
+        "ESP-KVM (albipes)",
+        ["https://albipes.kvm.example.dev/api/v1/auth/oidc/callback"],
+        "https://albipes.kvm.example.dev",
+    )?
+    let c = std.json.Value.parse(client_json)?
+    assert (c.get("id")?.as_str() ?? "") == "espkvm-albipes"
+    assert c.get("isPublic")?.as_bool() ?? false
+    assert c.get("pkceEnabled")?.as_bool() ?? false
+    assert c.get("isGroupRestricted")?.as_bool() ?? false
+    assert (c.get("tokenSigningAlg")?.as_str() ?? "") == "RS256"
+
+    let grp = std.json.Value.parse(encode_allowed_groups_payload(["g1"])?)?
+    assert grp.get("userGroupIds")? is std.json.Value.List { .. }
+
+    let api = std.json.Value.parse(encode_api_create_payload("ESP-KVM MCP (albipes)", "https://albipes.kvm.example.dev/mcp")?)?
+    assert (api.get("resource")?.as_str() ?? "") == "https://albipes.kvm.example.dev/mcp"
+
+    let perms = std.json.Value.parse(encode_api_permissions_payload())?
+    assert perms.get("permissions")? is std.json.Value.List { .. }
+
+    let cimd = std.json.Value.parse(encode_cimd_access_payload(true, ["p1", "p2"])?)?
+    assert cimd.get("enabled")?.as_bool() ?? false
+
+    let grant = std.json.Value.parse(encode_client_grant_payload(["p1"], false, [])?)?
+    assert grant.get("userDelegatedAccess")?.as_bool() ?? false
+    assert !(grant.get("clientAccess")?.as_bool() ?? true)
+}
