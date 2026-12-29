@@ -8,16 +8,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1798517478,
-        "narHash": "sha256-GinDqzURngEfAbr2q01Dm6+SF6W0n55QngFBy32bUpE=",
+        "lastModified": 1798523679,
+        "narHash": "sha256-GtIlwAop78NcGDbakLHBUcMhdvEyOucMjTcXnPtAOAQ=",
         "owner": "measlesbagel",
         "repo": "blood-esp",
-        "rev": "c869e0eb2b94dd6eb1f6c56bd680ba1c73b92f63",
+        "rev": "71e4ff61d57bca59b5774258d8336ba53e9d8169",
         "type": "github"
       },
       "original": {
         "owner": "measlesbagel",
-        "ref": "esp-v0.0.25",
+        "ref": "esp-v0.0.26",
         "repo": "blood-esp",
         "type": "github"
       }
@@ -130,11 +130,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1798520621,
-        "narHash": "sha256-S9bvmxBvuCY1lb8q9/gFEVCHKjeuqSSX/MIdEpcEDsU=",
+        "lastModified": 1798524071,
+        "narHash": "sha256-FH/zr74xqzRu2+A5l5dZCQZ9L1phi7U0s3H/SQns+TA=",
         "owner": "measlesbagel",
         "repo": "espkvm",
-        "rev": "39033c40b73f088c06f5eb717b6371cb29c781f3",
+        "rev": "408947a31ac431350d13404ceece58e373356aab",
         "type": "github"
       },
       "original": {
