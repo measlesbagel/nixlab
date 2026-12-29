@@ -37,9 +37,8 @@
     nixos-dgx-spark.inputs.flake-parts.follows = "flake-parts";
 
     # Keeps its own nixpkgs so the blood-esp compiler and ESP-IDF firmware
-    # outputs stay cached across nixlab nixpkgs bumps. Local git+file URL for
-    # offline verification; switch to github:measlesbagel/espkvm-blood once pushed.
-    espkvm-blood.url = "git+file:///home/measles/Projects/blood-esp-lab/espkvm-blood?ref=exp/blood-p4-slim&shallow=1";
+    # outputs stay cached across nixlab nixpkgs bumps.
+    espkvm-blood.url = "github:measlesbagel/espkvm/exp/blood-p4-slim";
   };
 
   outputs =
