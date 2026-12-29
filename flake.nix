@@ -35,6 +35,11 @@
     nixos-dgx-spark.url = "github:graham33/nixos-dgx-spark";
     nixos-dgx-spark.inputs.disko.follows = "disko";
     nixos-dgx-spark.inputs.flake-parts.follows = "flake-parts";
+
+    # Keeps its own nixpkgs so the blood-esp compiler and ESP-IDF firmware
+    # outputs stay cached across nixlab nixpkgs bumps. Local git+file URL for
+    # offline verification; switch to github:measlesbagel/espkvm-blood once pushed.
+    espkvm-blood.url = "git+file:///home/measles/Projects/blood-esp-lab/espkvm-blood?ref=exp/blood-p4-slim&shallow=1";
   };
 
   outputs =
@@ -245,118 +250,135 @@
                 };
               };
 
-            packages.kexec-installer =
-              (lib.nixosSystem {
-                inherit system;
-                modules = [
-                  inputs.nixos-images.nixosModules.kexec-installer
-                  ./installer
+            packages = {
+              kexec-installer =
+                (lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    inputs.nixos-images.nixosModules.kexec-installer
+                    ./installer
+                  ];
+                }).config.system.build.kexecInstallerTarball;
+
+              provision = pkgs.writeShellApplication {
+                name = "provision";
+                runtimeInputs = [
+                  pkgs.nixos-anywhere
+                  pkgs.openssh
+                  pkgs.jq
                 ];
-              }).config.system.build.kexecInstallerTarball;
+                # `op` comes from the host, for 1Password's desktop integration.
+                text =
+                  lib.replaceStrings
+                    [ "@nodes@" "@flake@" ]
+                    [
+                      (builtins.toJSON (
+                        lib.mapAttrs (name: spec: {
+                          inherit (spec) system;
+                          inherit (inputs.self.nixosConfigurations.${name}.config.homelab.nodes.${name})
+                            ip
+                            bootstrapTarget
+                            ;
+                        }) hosts
+                      ))
+                      "${inputs.self}"
+                    ]
+                    (builtins.readFile ./scripts/provision.sh);
+              };
 
-            packages.provision = pkgs.writeShellApplication {
-              name = "provision";
-              runtimeInputs = [
-                pkgs.nixos-anywhere
-                pkgs.openssh
-                pkgs.jq
-              ];
-              # `op` comes from the host, for 1Password's desktop integration.
-              text =
-                lib.replaceStrings
-                  [ "@nodes@" "@flake@" ]
-                  [
-                    (builtins.toJSON (
-                      lib.mapAttrs (name: spec: {
+              deploy = pkgs.writeShellApplication {
+                name = "deploy";
+                runtimeInputs = [
+                  pkgs.colmena
+                  pkgs.openssh
+                ];
+                text = ''
+                  if [ "$#" -eq 0 ]; then
+                    set -- ${lib.concatStringsSep " " (lib.attrNames hosts)}
+                  fi
+
+                  on=$(IFS=,; echo "$*")
+                  colmena apply --on "$on"
+                  colmena exec --on "$on" -- sudo deploy-confirm
+                '';
+              };
+              # Compares committed HEAD only; uncommitted edits are ignored.
+              # Uses the caller's nix: CI's Determinate Nix evaluates in parallel
+              # with lazy trees, which nixpkgs' nix lacks.
+              changed-hosts = pkgs.writeShellApplication {
+                name = "changed-hosts";
+                runtimeInputs = [
+                  pkgs.gitMinimal
+                  pkgs.jq
+                ];
+                text = ''
+                  base=$(git rev-parse "''${1:?usage: changed-hosts <base-rev>}")
+                  head=$(git rev-parse HEAD)
+
+                  # Both sides through the same git fetcher, so identical trees
+                  # give identical drvs. One eval per side shares nixpkgs across hosts.
+                  drvs() { nix eval --json "git+file://$PWD?rev=$1#nixosConfigurations" --apply "$2"; }
+
+                  # A vmTest host also changes when only its boot test does.
+                  vm='[ ${
+                    lib.concatMapStringsSep " " (host: "\"${host}\"") (
+                      lib.attrNames (lib.filterAttrs (_: spec: spec.vmTest or false) hosts)
+                    )
+                  } ]'
+
+                  # Head and base evaluate in parallel; eval is single-threaded.
+                  tmp=$(mktemp -d)
+                  trap 'rm -rf "$tmp"' EXIT
+                  drvs "$head" "builtins.mapAttrs (n: c: let b = c.config.system.build; in {
+                    toplevel = b.toplevel.drvPath;
+                    test = if builtins.elem n $vm then b.installTest.drvPath else null;
+                  })" > "$tmp/new" &
+                  head_eval=$!
+                  # What does not evaluate on the base maps to false; tryEval misses
+                  # some errors, which fail the whole base instead.
+                  old=$(drvs "$base" "builtins.mapAttrs (n: c: let b = c.config.system.build; in {
+                    toplevel = (builtins.tryEval b.toplevel.drvPath).value;
+                    test = if builtins.elem n $vm && b ? installTest then (builtins.tryEval b.installTest.drvPath).value else null;
+                  })" 2> /dev/null || echo '{}')
+                  wait "$head_eval"
+                  new=$(< "$tmp/new")
+
+                  # added: no base toplevel, so there is nothing to diff against.
+                  # toplevel: the host's own system changed, not only its boot test.
+                  jq -cn --argjson new "$new" --argjson old "$old" --argjson hosts '${
+                    builtins.toJSON (
+                      lib.mapAttrs (_: spec: {
                         inherit (spec) system;
-                        inherit (inputs.self.nixosConfigurations.${name}.config.homelab.nodes.${name})
-                          ip
-                          bootstrapTarget
-                          ;
+                        vmTest = spec.vmTest or false;
                       }) hosts
-                    ))
-                    "${inputs.self}"
-                  ]
-                  (builtins.readFile ./scripts/provision.sh);
-            };
-            apps.provision.program = lib.getExe config.packages.provision;
-
-            packages.deploy = pkgs.writeShellApplication {
-              name = "deploy";
-              runtimeInputs = [
-                pkgs.colmena
-                pkgs.openssh
-              ];
-              text = ''
-                if [ "$#" -eq 0 ]; then
-                  set -- ${lib.concatStringsSep " " (lib.attrNames hosts)}
-                fi
-
-                on=$(IFS=,; echo "$*")
-                colmena apply --on "$on"
-                colmena exec --on "$on" -- sudo deploy-confirm
-              '';
-            };
-            # Compares committed HEAD only; uncommitted edits are ignored.
-            # Uses the caller's nix: CI's Determinate Nix evaluates in parallel
-            # with lazy trees, which nixpkgs' nix lacks.
-            packages.changed-hosts = pkgs.writeShellApplication {
-              name = "changed-hosts";
-              runtimeInputs = [
-                pkgs.gitMinimal
-                pkgs.jq
-              ];
-              text = ''
-                base=$(git rev-parse "''${1:?usage: changed-hosts <base-rev>}")
-                head=$(git rev-parse HEAD)
-
-                # Both sides through the same git fetcher, so identical trees
-                # give identical drvs. One eval per side shares nixpkgs across hosts.
-                drvs() { nix eval --json "git+file://$PWD?rev=$1#nixosConfigurations" --apply "$2"; }
-
-                # A vmTest host also changes when only its boot test does.
-                vm='[ ${
-                  lib.concatMapStringsSep " " (host: "\"${host}\"") (
-                    lib.attrNames (lib.filterAttrs (_: spec: spec.vmTest or false) hosts)
-                  )
-                } ]'
-
-                # Head and base evaluate in parallel; eval is single-threaded.
-                tmp=$(mktemp -d)
-                trap 'rm -rf "$tmp"' EXIT
-                drvs "$head" "builtins.mapAttrs (n: c: let b = c.config.system.build; in {
-                  toplevel = b.toplevel.drvPath;
-                  test = if builtins.elem n $vm then b.installTest.drvPath else null;
-                })" > "$tmp/new" &
-                head_eval=$!
-                # What does not evaluate on the base maps to false; tryEval misses
-                # some errors, which fail the whole base instead.
-                old=$(drvs "$base" "builtins.mapAttrs (n: c: let b = c.config.system.build; in {
-                  toplevel = (builtins.tryEval b.toplevel.drvPath).value;
-                  test = if builtins.elem n $vm && b ? installTest then (builtins.tryEval b.installTest.drvPath).value else null;
-                })" 2> /dev/null || echo '{}')
-                wait "$head_eval"
-                new=$(< "$tmp/new")
-
-                # added: no base toplevel, so there is nothing to diff against.
-                # toplevel: the host's own system changed, not only its boot test.
-                jq -cn --argjson new "$new" --argjson old "$old" --argjson hosts '${
-                  builtins.toJSON (
-                    lib.mapAttrs (_: spec: {
-                      inherit (spec) system;
-                      vmTest = spec.vmTest or false;
-                    }) hosts
-                  )
-                }' '
-                  $new | to_entries | map(select(.value != $old[.key]) | {
-                    host: .key,
-                    added: (($old[.key].toplevel // false) == false),
-                    toplevel: (.value.toplevel != $old[.key].toplevel)
-                  } + $hosts[.key])'
-              '';
+                    )
+                  }' '
+                    $new | to_entries | map(select(.value != $old[.key]) | {
+                      host: .key,
+                      added: (($old[.key].toplevel // false) == false),
+                      toplevel: (.value.toplevel != $old[.key].toplevel)
+                    } + $hosts[.key])'
+                '';
+              };
+            }
+            // lib.optionalAttrs (system == "x86_64-linux") {
+              espkvm-ota-release = inputs.espkvm-blood.packages.${system}.espkvm-ota-release;
+              espkvm-fleet = pkgs.writeShellApplication {
+                name = "espkvm-fleet";
+                text = ''
+                  export ESPKVM_FLEET_INVENTORY="${pkgs.writeText "espkvm-fleet-inventory.json" (builtins.toJSON inputs.self.nixosConfigurations.seladonia.config.homelab.kvm.ota.inventory)}"
+                  exec ${lib.getExe inputs.espkvm-blood.packages.${system}.espkvm-fleet} "$@"
+                '';
+              };
             };
 
-            apps.deploy.program = lib.getExe config.packages.deploy;
+            apps = {
+              provision.program = lib.getExe config.packages.provision;
+              deploy.program = lib.getExe config.packages.deploy;
+            }
+            // lib.optionalAttrs (system == "x86_64-linux") {
+              espkvm-fleet.program = lib.getExe config.packages.espkvm-fleet;
+            };
 
             devShells.default = pkgs.mkShell {
               packages = [
@@ -365,6 +387,9 @@
                 inputs.opnix.packages.${system}.default
                 pkgs._1password-cli
                 pkgs.restic
+              ]
+              ++ lib.optionals (system == "x86_64-linux") [
+                config.packages.espkvm-fleet
               ];
             };
           };

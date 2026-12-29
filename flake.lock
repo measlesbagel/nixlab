@@ -1,5 +1,28 @@
 {
   "nodes": {
+    "blood-esp": {
+      "inputs": {
+        "nixpkgs": [
+          "espkvm-blood",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798481965,
+        "narHash": "sha256-ho1nocRPF3HYCObP1Cscye6fcb2ISV63NGXtutlGrYQ=",
+        "ref": "esp-v0.0.25",
+        "rev": "a26c5593de9a7c0e06255b2775908172311f19d9",
+        "shallow": true,
+        "type": "git",
+        "url": "file:///home/measles/Projects/blood-esp-lab/blood-esp"
+      },
+      "original": {
+        "ref": "esp-v0.0.25",
+        "shallow": true,
+        "type": "git",
+        "url": "file:///home/measles/Projects/blood-esp-lab/blood-esp"
+      }
+    },
     "colmena": {
       "inputs": {
         "nixpkgs": [
@@ -79,6 +102,48 @@
         "owner": "nixified-ai",
         "repo": "flake",
         "type": "github"
+      }
+    },
+    "esp-idf": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1787628068,
+        "narHash": "sha256-6+mPhof81Yrre8CFar33ufzmPHedSnVfTG5G9A6MbYM=",
+        "ref": "refs/tags/v6.1",
+        "rev": "fff9895c82d744c7237be8847347bdd1b07c6643",
+        "shallow": true,
+        "submodules": true,
+        "type": "git",
+        "url": "https://github.com/espressif/esp-idf.git"
+      },
+      "original": {
+        "ref": "refs/tags/v6.1",
+        "shallow": true,
+        "submodules": true,
+        "type": "git",
+        "url": "https://github.com/espressif/esp-idf.git"
+      }
+    },
+    "espkvm-blood": {
+      "inputs": {
+        "blood-esp": "blood-esp",
+        "esp-idf": "esp-idf",
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1798510706,
+        "narHash": "sha256-Ud1s/FtIeS7qlngc/LM3BumJa2FPmQqdRgRWL3elyqE=",
+        "ref": "exp/blood-p4-slim",
+        "rev": "976c9a70ed2d00104ee8453874202de24fe531e6",
+        "shallow": true,
+        "type": "git",
+        "url": "file:///home/measles/Projects/blood-esp-lab/espkvm-blood"
+      },
+      "original": {
+        "ref": "exp/blood-p4-slim",
+        "shallow": true,
+        "type": "git",
+        "url": "file:///home/measles/Projects/blood-esp-lab/espkvm-blood"
       }
     },
     "flake-compat": {
@@ -334,7 +399,7 @@
         ],
         "nix-gl-host": "nix-gl-host",
         "nixified-ai": "nixified-ai",
-        "nixpkgs": "nixpkgs_2",
+        "nixpkgs": "nixpkgs_3",
         "pre-commit-hooks": "pre-commit-hooks"
       },
       "locked": {
@@ -407,6 +472,22 @@
     },
     "nixpkgs_2": {
       "locked": {
+        "lastModified": 1798263493,
+        "narHash": "sha256-Xzd94Vb2UCVgPn2bCJ3LAsga+oRiIb8/d8sUdNqcZNY=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "dc6ea0273c338051f4e9a3cbfc6f6525e1a04aa0",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_3": {
+      "locked": {
         "lastModified": 1797156338,
         "narHash": "sha256-Nt2ReNG6/fZacLeeQY20MUo0zjYTt8586KiiZFCgjCg=",
         "owner": "NixOS",
@@ -420,7 +501,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_3": {
+    "nixpkgs_4": {
       "locked": {
         "lastModified": 1796840808,
         "narHash": "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=",
@@ -484,6 +565,7 @@
         "colmena": "colmena",
         "comin": "comin",
         "disko": "disko",
+        "espkvm-blood": "espkvm-blood",
         "flake-parts": "flake-parts",
         "hjem": [
           "hjem-rum",
@@ -493,7 +575,7 @@
         "nix-rtl8159": "nix-rtl8159",
         "nixos-dgx-spark": "nixos-dgx-spark",
         "nixos-images": "nixos-images",
-        "nixpkgs": "nixpkgs_3",
+        "nixpkgs": "nixpkgs_4",
         "opnix": "opnix"
       }
     },
