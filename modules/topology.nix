@@ -181,6 +181,32 @@ in
                       type = types.nullOr types.str;
                       default = null;
                     };
+                    board = mkOption {
+                      type = types.str;
+                      default = "p4-eth-rev3";
+                      description = "ESP-KVM board profile served under fw.<kvm.domain>/<board>/.";
+                    };
+                    otaOrder = mkOption {
+                      type = types.int;
+                      default = 100;
+                      description = "Rolling OTA wave order (lower numbers update first).";
+                    };
+                    settings = mkOption {
+                      type = types.attrsOf (
+                        types.oneOf [
+                          types.bool
+                          types.int
+                          types.str
+                        ]
+                      );
+                      default = { };
+                      description = "Per-blade ESP-KVM settings overrides merged over fleet defaults.";
+                    };
+                    oidc = mkOption {
+                      type = types.nullOr (types.attrsOf types.anything);
+                      default = null;
+                      description = "Optional non-secret per-blade OIDC payload synced by espkvm-fleet.";
+                    };
                   };
                 }
               );
@@ -303,6 +329,7 @@ in
         kvm = {
           ip = "10.20.0.101";
           mac = "e8:f6:0a:eb:ad:97";
+          otaOrder = 90;
         };
         roles = [
           "edge"
@@ -317,6 +344,7 @@ in
         kvm = {
           ip = "10.20.0.110";
           mac = "e8:f6:0a:eb:80:7d";
+          otaOrder = 40;
         };
         roles = [ "desktop" ];
       };
@@ -327,6 +355,7 @@ in
         kvm = {
           ip = "10.20.0.120";
           mac = "e8:f6:0a:e8:17:25";
+          otaOrder = 10;
         };
         bootstrapTarget = "root@albipes.lan.measlesbagel.dev"; # UGOS, root SSH enabled for provisioning
         roles = [
@@ -355,6 +384,7 @@ in
         kvm = {
           ip = "10.20.0.150";
           mac = "e8:f6:0a:e7:fd:9a";
+          otaOrder = 30;
         };
         # DGX OS; root takes keys only, added via sparkrun's sudo.
         bootstrapTarget = "root@elegans.lan.measlesbagel.dev";
@@ -370,6 +400,7 @@ in
         kvm = {
           ip = "10.20.0.151";
           mac = "80:f1:b2:da:e1:de";
+          otaOrder = 20;
         };
         # DGX OS; root takes keys only, added via sparkrun's sudo.
         bootstrapTarget = "root@leetzi.lan.measlesbagel.dev";
